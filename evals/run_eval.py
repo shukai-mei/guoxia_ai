@@ -39,7 +39,13 @@ from fastapi import FastAPI
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
 from guoxia_ai.agent.graph import GraphBundle, build_graph
-from guoxia_ai.agent.guardrails import CHITCHAT_REFUSAL, NO_ANSWER_REFUSAL
+from guoxia_ai.agent.guardrails import (
+    CHITCHAT_REFUSAL,
+    NO_ANSWER_REFUSAL,
+    BudgetTracker,
+)
+from guoxia_ai.agent.memory import SessionStore
+from guoxia_ai.config import settings
 from guoxia_ai.routes import chat as chat_routes
 
 from . import fixtures
@@ -192,6 +198,8 @@ async def _build_app(mock: bool, tmpdir: Path) -> tuple[FastAPI, object]:
             extractor=MockExtractor(),
             executor=MockExecutor(),
             store=MockStore(),
+            session_store=SessionStore(tmpdir / "app.db"),
+            tracker=BudgetTracker(tmpdir / "app.db", daily_cap=settings.daily_cost_cap),
         )
         saver_cm = AsyncSqliteSaver.from_conn_string(str(tmpdir / "checkpoints.db"))
         saver = await saver_cm.__aenter__()
@@ -234,15 +242,23 @@ async def main(argv: list[str]) -> int:
                 transport=httpx.ASGITransport(app=app), base_url="http://eval", timeout=60
             ) as client:
                 results = await run_cases(cases, client, app, args.limit)
-                cache_report = (
-                    await cache_regression(cases, client, args.cache_regression)
-                    if args.cache_regression
-                    else []
-                )
             await saver_cm.__aexit__(None, None, None)
         finally:
             if seeded and not args.keep_fixtures:
                 await fixtures.cleanup(seed_dsn)
+
+    # 缓存回归用全新存储，避免主跑已写入的缓存让首次调用误命中
+    cache_report = []
+    if args.cache_regression:
+        with tempfile.TemporaryDirectory(prefix="guoxia-ai-cache-") as cdir:
+            cache_app, cache_cm = await _build_app(args.mock, Path(cdir))
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=cache_app), base_url="http://eval", timeout=60
+            ) as cache_client:
+                cache_report = await cache_regression(
+                    cases, cache_client, args.cache_regression
+                )
+            await cache_cm.__aexit__(None, None, None)
 
     summary = summarize(results)
     report = {

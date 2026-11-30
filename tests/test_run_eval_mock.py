@@ -86,3 +86,37 @@ def test_limit_runs_subset(tmp_path):
     assert code == 0
     assert report["summary"]["total"] == 5
     assert len(report["results"]) == 5
+
+
+def test_cache_regression_with_semantic_cache(tmp_path):
+    """开启语义缓存（settings 为 frozen dataclass，只能经环境变量）重放前 3 条单轮用例。"""
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+    env = {**os.environ, "SEMANTIC_CACHE_ENABLED": "true"}
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "evals.run_eval",
+            "--mock",
+            "--cache-regression",
+            "3",
+            "--report",
+            str(tmp_path / "report.json"),
+        ],
+        cwd=root,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    report = _report(tmp_path)
+    regression = report["cache_regression"]
+    assert len(regression) == 3
+    assert all(r["passed"] for r in regression)
+    assert report["summary"]["passed"] == 100
