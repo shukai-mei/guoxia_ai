@@ -28,7 +28,9 @@ MYSQL_PASSWORD=<secret.txt 中的数据库密码> \
 
 ```bash
 cd ~/IdeaProjects/guoxia-ai
-export DASHSCOPE_API_KEY=<DashScope 控制台的 key>
+export LLM_PROVIDER=deepseek            # 对话模型提供方：deepseek 或 qwen（默认）
+export DEEPSEEK_API_KEY=<DeepSeek 控制台的 key>   # LLM_PROVIDER=deepseek 时必填
+# export DASHSCOPE_API_KEY=<DashScope 控制台的 key>  # 仅 qwen 提供方或知识库嵌入需要
 export MYSQL_READONLY_DSN='mysql://guoxia_db:<密码>@rm-bp1wsnoz8829b3h760o.mysql.rds.aliyuncs.com:3306/lease_center_test'
 export CENTER_BASE_URL=http://localhost:8080
 export CENTER_INTERNAL_TOKEN=<联调期可留空，guoxia_center 内部接口落地后填入>
@@ -37,7 +39,7 @@ uv run uvicorn guoxia_ai.main:app --port 8000 --reload
 
 - 可选开关：`FREE_SQL_ENABLED=true`（默认关）、`SEMANTIC_CACHE_ENABLED=true`（默认关）、`DAILY_COST_CAP`（默认 0 不限额）。全部环境变量见 `src/guoxia_ai/config.py`。
 - 数据目录默认 `./data`（chroma/checkpoints.db/app.db），可用 `DATA_DIR` 覆盖；清空目录即重置知识库与会话。
-- 知识库同步启动即后台执行，guoxia_center 未就绪或 token 缺失时仅告警重试，不阻塞服务。
+- 知识库同步启动即后台执行，guoxia_center 未就绪或 token 缺失时仅告警重试，不阻塞服务。注意知识库嵌入目前走百炼 text-embedding-v3（`DASHSCOPE_API_KEY`），与对话模型提供方无关。
 - 验证：
   ```bash
   curl -s localhost:8000/health                       # {"status":"ok"}
@@ -45,7 +47,7 @@ uv run uvicorn guoxia_ai.main:app --port 8000 --reload
     -H 'Content-Type: application/json' \
     -d '{"message":"两室一厅多少钱"}'
   ```
-  事件序列应为 meta → status → token… → done；缺 DASHSCOPE_API_KEY 时返回 error 事件「服务暂不可用」。
+  事件序列应为 meta → status → token… → done；缺对话模型 key 时返回 error 事件「服务暂不可用」。
 
 ## 第 3 步：guoxia_app（端口 5173）
 
@@ -61,7 +63,7 @@ npm run dev
 
 ## 常见坑
 
-- **聊天返回「服务暂不可用」**：DashScope key 未设置/失效，或 key 名称不对（只认 `DASHSCOPE_API_KEY`）。主模型连续失败会自动切 DeepSeek，双失败才报错。
+- **聊天返回「服务暂不可用」**：`LLM_PROVIDER` 对应的模型 key 未设置/失效——deepseek 提供方只认 `DEEPSEEK_API_KEY`，qwen 提供方只认 `DASHSCOPE_API_KEY`。key 为空时模型调用直接抛错，路由层捕获后统一返回 error 事件。
 - **端口 8000 已被占**：改 `--port`，并把 `VITE_AI_PROXY_TARGET` 指过去。
 - **测试库连不上**：旧 `rwlb` 域名已失效，必须用 `rm-bp1wsnoz8829b3h760o.mysql.rds.aliyuncs.com`。
 - **改了 glossary.yaml 不生效**：加 `--reload` 才热载；生产不带 reload。

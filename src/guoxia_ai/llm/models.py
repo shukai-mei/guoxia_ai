@@ -26,6 +26,16 @@ def build_deepseek(settings: Settings, model: str | None = None) -> ChatOpenAI:
     )
 
 
+def build_llm(settings: Settings, role: str = "primary") -> ChatOpenAI:
+    """按 LLM_PROVIDER 选择模型提供方；deepseek 提供方所有角色共用 deepseek 模型。"""
+    if settings.llm_provider == "deepseek":
+        return build_deepseek(settings)
+    return build_qwen(
+        settings,
+        model=settings.qwen_router_model if role == "router" else None,
+    )
+
+
 class ChatModelRouter:
     """主模型失败自动切备选，双失败抛 LLMUnavailableError。"""
 

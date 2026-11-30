@@ -16,7 +16,7 @@ from langchain_core.language_models.chat_models import BaseChatModel
 
 from ..config import settings
 from ..glossary.loader import get_glossary
-from ..llm.models import build_qwen
+from ..llm.models import build_llm
 from .state import ChatState
 
 logger = logging.getLogger(__name__)
@@ -35,7 +35,7 @@ _GLOSSARY_KIND_TO_KEY = {"layout": "layout", "self_open": "self_open_only", "has
 
 class ParamExtractor:
     def __init__(self, model: BaseChatModel | None = None):
-        self.model = model or build_qwen(settings)
+        self.model = model or build_llm(settings)
 
     def extract(self, message: str, last_params: dict) -> dict:
         parsed = self._parse(self._ask(message, last_params)) or {}

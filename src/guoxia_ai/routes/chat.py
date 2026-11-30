@@ -36,7 +36,7 @@ def _round_hint(answer: str, rounds: int, max_rounds: int) -> str:
 
 
 async def _event_stream(req: ChatRequest, bundle, session_id: str) -> AsyncGenerator[str, None]:
-    yield _sse("meta", {"session_id": session_id, "model": settings.qwen_primary_model})
+    yield _sse("meta", {"session_id": session_id, "model": settings.active_model})
     message = mask_phone(req.message)  # 落盘与进模型前脱敏
     store = bundle.session_store
 

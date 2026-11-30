@@ -12,14 +12,14 @@ from langchain_core.language_models.chat_models import BaseChatModel
 
 from ..config import settings
 from ..glossary.loader import Glossary, get_glossary
-from ..llm.models import build_qwen
+from ..llm.models import build_llm
 
 logger = logging.getLogger(__name__)
 
 
 class FreeSqlGenerator:
     def __init__(self, model: BaseChatModel | None = None, glossary: Glossary | None = None):
-        self.model = model or build_qwen(settings)
+        self.model = model or build_llm(settings)
         self._glossary = glossary
 
     def build_system_prompt(self, dynamic_shots: list[dict] | None = None) -> str:

@@ -11,7 +11,7 @@ import re
 from langchain_core.language_models.chat_models import BaseChatModel
 
 from ..config import settings
-from ..llm.models import build_qwen
+from ..llm.models import build_llm
 from .state import ChatState
 
 logger = logging.getLogger(__name__)
@@ -30,7 +30,7 @@ SYSTEM_PROMPT = """你是轻亭看房智能管家的意图路由。将用户消�
 
 class IntentRouter:
     def __init__(self, model: BaseChatModel | None = None, threshold: float | None = None):
-        self.model = model or build_qwen(settings, model=settings.qwen_router_model)
+        self.model = model or build_llm(settings, role="router")
         self.threshold = (
             threshold if threshold is not None else settings.router_confidence_threshold
         )

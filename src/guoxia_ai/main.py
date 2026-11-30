@@ -17,7 +17,7 @@ from .kb.source import KnowledgeSource
 from .kb.store import KnowledgeStore
 from .kb.sync import SyncService
 from .kb.triggers import SyncTriggers
-from .llm.models import build_qwen
+from .llm.models import build_llm
 from .query.channel import FreeSqlChannel
 from .query.executor import QueryExecutor
 from .query.sqllog import QueryLogger
@@ -48,7 +48,7 @@ async def _build_bundle(data_dir: Path) -> tuple[GraphBundle, object]:
         router=IntentRouter(),
         extractor=ParamExtractor(),
         memory=MemoryManager(
-            build_qwen(settings, model=settings.qwen_router_model),
+            build_llm(settings, role="router"),
             token_budget=settings.history_token_budget,
             recent_rounds=settings.recent_rounds,
         ),
@@ -61,7 +61,7 @@ async def _build_bundle(data_dir: Path) -> tuple[GraphBundle, object]:
         bundle.executor = QueryExecutor(settings.mysql_readonly_dsn)
         if settings.free_sql_enabled:
             bundle.free_sql = FreeSqlChannel(
-                FreeSqlGenerator(build_qwen(settings)),
+                FreeSqlGenerator(build_llm(settings)),
                 bundle.executor,
                 logger_=bundle.logger,
             )

@@ -39,8 +39,9 @@
 | 变量 | 说明 | 生产取值 |
 | --- | --- | --- |
 | `APP_ENV` | 环境标识 | `PRD` |
-| `DASHSCOPE_API_KEY` | 主模型凭证（环境注入，不入库） | DashScope 控制台 |
-| `DEEPSEEK_API_KEY` | 降级模型凭证 | DeepSeek 控制台 |
+| `LLM_PROVIDER` | 模型提供方（`deepseek`/`qwen`，默认 `qwen`） | `deepseek` |
+| `DEEPSEEK_API_KEY` | deepseek 提供方凭证（`LLM_PROVIDER=deepseek` 时为主模型凭证） | DeepSeek 控制台 |
+| `DASHSCOPE_API_KEY` | qwen 提供方凭证 / 知识库嵌入（text-embedding-v3）凭证 | DashScope 控制台 |
 | `MYSQL_READONLY_DSN` | RDS 只读账号（SELECT 白名单五张表） | `mysql://ai_ro:…@…/lease_center` |
 | `CENTER_BASE_URL` | guoxia_center 地址 | 生产域名或内网地址 |
 | `CENTER_INTERNAL_TOKEN` | 与 guoxia_center 内部接口约定的静态 token | `t_system_config` 同值 |

@@ -23,6 +23,7 @@ def _as_float(value, default: float = 0.0) -> float:
 @dataclass(frozen=True)
 class Settings:
     app_env: str
+    llm_provider: str
     dashscope_api_key: str
     dashscope_base_url: str
     qwen_primary_model: str
@@ -48,11 +49,17 @@ class Settings:
     sql_promotion_pass_rate: float
     data_dir: str
 
+    @property
+    def active_model(self) -> str:
+        """当前提供方的主模型名（SSE meta 事件展示用）。"""
+        return self.deepseek_model if self.llm_provider == "deepseek" else self.qwen_primary_model
+
 
 def load_settings(env=None) -> Settings:
     get = (env or os.environ).get
     return Settings(
         app_env=get("APP_ENV", "DAILY"),
+        llm_provider=get("LLM_PROVIDER", "qwen").strip().lower(),
         dashscope_api_key=get("DASHSCOPE_API_KEY", ""),
         dashscope_base_url=get(
             "DASHSCOPE_BASE_URL", "https://dashscope.aliyuncs.com/compatible-mode/v1"
