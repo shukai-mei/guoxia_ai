@@ -1,0 +1,40 @@
+[project]
+name = "guoxia-ai"
+version = "0.1.0"
+description = "轻亭看房 AI 管家：租客端在线答疑 agent（自研 agentic RAG）"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+    "langgraph>=0.2",
+    "langchain-core>=0.3",
+    "langchain-openai>=0.2",
+    "langchain-chroma>=0.1",
+    "langgraph-checkpoint-sqlite>=2.0",
+    "sqlglot>=25.0",
+    "aiomysql>=0.2",
+    "apscheduler>=3.10",
+    "pydantic>=2.7",
+    "pyyaml>=6.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+    "httpx>=0.27",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+# chromadb 传递依赖 onnxruntime（默认 ONNX 嵌入函数）；本项目始终注入自有
+# DashScope 嵌入，锁定旧版仅为兼容 macOS x86_64（新版已停发该平台 wheel）
+[tool.uv]
+override-dependencies = ["onnxruntime==1.17.1"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/guoxia_ai"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

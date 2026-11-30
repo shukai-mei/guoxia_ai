@@ -4,10 +4,10 @@
 
 ## 1. 项目骨架（M0）
 
-- [ ] 1.1 用 uv 初始化项目（pyproject.toml、src/guoxia_ai 布局、config.py 环境变量读取：APP_ENV/DASHSCOPE_API_KEY/只读 DSN/内容源地址与 token），验证：`uv sync` 与空 pytest 通过
-- [ ] 1.2 实现 FastAPI 入口与 /health 接口，验证：uvicorn 启动后 curl /health 返回 200
-- [ ] 1.3 搭建 LangGraph 空图（state + 节点骨架）与 SSE 事件协议（meta/status/token/done/error），mock LLM 回固定文本，验证：curl POST /api/ai/chat 收到完整事件序列
-- [ ] 1.4 实现 LLM 工厂（qwen-turbo/plus 经 OpenAI 兼容端点、DeepSeek 降级通道）及降级切换逻辑，验证：单测覆盖主模型失败自动切备选、双失败返回明确错误
+- [x] 1.1 用 uv 初始化项目（pyproject.toml、src/guoxia_ai 布局、config.py 环境变量读取：APP_ENV/DASHSCOPE_API_KEY/只读 DSN/内容源地址与 token），验证：`uv sync` 与空 pytest 通过
+- [x] 1.2 实现 FastAPI 入口与 /health 接口，验证：uvicorn 启动后 curl /health 返回 200
+- [x] 1.3 搭建 LangGraph 空图（state + 节点骨架）与 SSE 事件协议（meta/status/token/done/error），mock LLM 回固定文本，验证：curl POST /api/ai/chat 收到完整事件序列
+- [x] 1.4 实现 LLM 工厂（qwen-turbo/plus 经 OpenAI 兼容端点、DeepSeek 降级通道）及降级切换逻辑，验证：单测覆盖主模型失败自动切备选、双失败返回明确错误
 
 ## 2. 词表与模板查询（M1）
 
