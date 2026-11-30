@@ -7,7 +7,7 @@ entities:
     description: 在架出租房源，含户型、面积、月租金
     columns:
       - { name: title, meaning: 房源标题 }
-      - { name: layout, meaning: 户型，如 "2室1厅" }
+      - { name: layout, meaning: 户型，如 "两室一厅" }
       - { name: area, meaning: 面积（平方米） }
       - { name: rent, meaning: 月租金（元） }
       - { name: status, meaning: AVAILABLE 上架 / OFF_SHELF 下架 }
@@ -30,21 +30,21 @@ entities:
       - { name: name, meaning: 管家名称 }
       - { name: contact, meaning: 微信号 }
 
-# 口语 → 规范查询条件
+# 口语 → 规范查询条件（layout 存储为中文户型如"两室一厅"，前缀匹配）
 synonyms:
   - aliases: [两室一厅, 二室一厅, 2室1厅, 两房一厅, 两室, 两房]
     kind: layout
-    value: "2室"
-    note: 户型按前缀匹配（layout LIKE '2室%'）
+    value: "两室"
+    note: 户型按前缀匹配（layout LIKE '两室%'）
   - aliases: [三室一厅, 三房一厅, 3室1厅, 三室, 三房]
     kind: layout
-    value: "3室"
+    value: "三室"
   - aliases: [一室一厅, 一房一厅, 1室1厅, 单间, 一室, 一房]
     kind: layout
-    value: "1室"
+    value: "一室"
   - aliases: [四室, 四房, 4室, 四室两厅, 4室2厅]
     kind: layout
-    value: "4室"
+    value: "四室"
   - aliases: [自助看房, 自助开门, 自主看房, 无人带看, 扫码开门]
     kind: self_open
     value: 1
@@ -64,17 +64,17 @@ query_rules:
   - 允许访问的表仅 t_property / t_building / t_housekeeper。
   - 查在架房源必须带 p.status='AVAILABLE' 且 p.rent_status='PENDING_RENT'。
   - 结果必须 LIMIT 20 以内。
-  - 户型条件用前缀匹配（如 layout LIKE '2室%'），禁止等于匹配。
+  - 户型条件用前缀匹配（如 layout LIKE '两室%'），禁止等于匹配。
   - 金额单位为元；预算区间为闭区间 [min, max]。
 
 # 示例对齐（参数抽取 few-shot）
 few_shots:
   - question: 帮我看看二区一巷二栋有没有两室一厅的房子
-    params: { building: "二区一巷二栋", layout: "2室", reset: false, reset_keys: [] }
+    params: { building: "二区一巷二栋", layout: "两室", reset: false, reset_keys: [] }
   - question: 那 2000 以内的呢
     params: { rent_max: 2000, reset: false, reset_keys: [] }
   - question: 换成三室
-    params: { layout: "3室", reset: false, reset_keys: [] }
+    params: { layout: "三室", reset: false, reset_keys: [] }
   - question: 换个楼栋看看
     params: { reset: false, reset_keys: [building] }
   - question: 有没有支持自助看房的楼栋

@@ -67,7 +67,7 @@ class QueryExecutor:
                 return await asyncio.wait_for(self._run(cur, sql, params), limit)
             except asyncio.TimeoutError:
                 killed = True
-                await conn.close()
+                conn.close()  # 同步关闭 transport，服务端终止执行中的查询
                 logger.warning("查询超过 %.1fs 已终止: %s", limit, sql[:100])
                 raise QueryTimeoutError(f"查询超过 {limit}s 已终止") from None
         finally:
@@ -78,7 +78,7 @@ class QueryExecutor:
     @staticmethod
     async def _run(cur: aiomysql.DictCursor, sql: str, params: tuple) -> list[dict]:
         await cur.execute(sql, params)
-        return await cur.fetchall()
+        return list(await cur.fetchall())
 
     async def close(self) -> None:
         if self._pool is not None:

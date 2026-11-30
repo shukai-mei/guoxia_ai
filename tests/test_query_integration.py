@@ -33,10 +33,10 @@ async def executor():
 
 
 async def test_property_query_runs_against_daily(executor):
-    query = build_property_query({"layout": "2室"})
+    query = build_property_query({"layout": "两室"})
     rows = await executor.execute(query.sql, query.params)
     assert isinstance(rows, list)
-    assert all(row["layout"].startswith("2室") for row in rows)
+    assert all(row["layout"].startswith("两室") for row in rows)
 
 
 async def test_building_query_runs_against_daily(executor):
@@ -48,7 +48,7 @@ async def test_building_query_runs_against_daily(executor):
 
 
 async def test_empty_result_relaxes_once(executor):
-    params = {"layout": "2室", "rent_max": 1}
+    params = {"layout": "两室", "rent_max": 1}
     query = build_property_query(params)
     rows = await executor.execute(query.sql, query.params)
     assert rows == []

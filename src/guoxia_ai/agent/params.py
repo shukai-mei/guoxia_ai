@@ -22,7 +22,7 @@ from .state import ChatState
 logger = logging.getLogger(__name__)
 
 EXTRACT_SYSTEM_PROMPT = """你是轻亭看房智能管家的房源查询参数抽取。从用户消息中抽取结构化条件，只输出 JSON：
-{"building": 楼栋名称或null, "layout": 户型前缀"1室"/"2室"/"3室"/"4室"或null,
+{"building": 楼栋名称或null, "layout": 户型前缀"一室"/"两室"/"三室"/"四室"或null,
  "rent_min": 最低月租(元)或null, "rent_max": 最高月租(元)或null,
  "self_open_only": 是否只要支持自助看房 true/false/null, "has_elevator": 有无电梯 true/false/null,
  "reset": 用户是否要求全部重新开始 true/false, "reset_keys": 用户要求清空的条件名列表}
