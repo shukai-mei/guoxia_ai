@@ -72,10 +72,10 @@ synonyms:
   - aliases: [管家带看, 有人带看, 需管家]
     kind: self_open
     value: 0
-  - aliases: [电梯, 有电梯, 带电梯]
+  - aliases: [电梯, 有电梯, 带电梯, 电梯楼]
     kind: has_elevator
     value: 1
-  - aliases: [楼梯房, 没电梯, 无电梯, 不带电梯]
+  - aliases: [楼梯房, 没电梯, 无电梯, 不带电梯, 楼梯楼]
     kind: has_elevator
     value: 0
 

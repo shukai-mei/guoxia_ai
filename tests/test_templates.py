@@ -45,3 +45,23 @@ def test_building_query_joins_housekeeper():
     assert "FROM t_building b LEFT JOIN t_housekeeper h ON b.housekeeper_id = h.id" in query.sql
     assert "b.self_open_supported = 1" in query.sql
     assert query.params == ()
+
+
+def test_self_open_escort_filters_negative():
+    """管家带看（self_open_only=False）过滤自助开门楼栋，兼容 NULL 存量数据。"""
+    query = build_building_query({"self_open_only": False})
+    assert "(b.self_open_supported = 0 OR b.self_open_supported IS NULL)" in query.sql
+    assert query.params == ()
+
+    prop = build_property_query({"self_open_only": False, "layout": "两室"})
+    assert "(b.self_open_supported = 0 OR b.self_open_supported IS NULL)" in prop.sql
+    assert prop.params == ("两室%",)
+
+
+def test_self_open_none_adds_no_filter():
+    sql = build_property_query({"layout": "两室"}).sql
+    assert "b.self_open_supported = 1" not in sql
+    assert "(b.self_open_supported = 0" not in sql
+    sql = build_building_query({}).sql
+    assert "b.self_open_supported = 1" not in sql
+    assert "(b.self_open_supported = 0" not in sql

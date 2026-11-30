@@ -30,8 +30,10 @@ def build_property_query(params: dict, relax_budget: bool = False) -> SqlQuery:
     if params.get("rent_max") is not None and not relax_budget:
         where.append("p.rent <= %s")
         values.append(params["rent_max"])
-    if params.get("self_open_only"):
+    if params.get("self_open_only") is True:
         where.append("b.self_open_supported = 1")
+    elif params.get("self_open_only") is False:
+        where.append("(b.self_open_supported = 0 OR b.self_open_supported IS NULL)")
     if params.get("has_elevator") is not None:
         where.append("b.has_elevator = %s")
         values.append(1 if params["has_elevator"] else 0)
@@ -54,8 +56,10 @@ def build_building_query(params: dict) -> SqlQuery:
     if params.get("building"):
         where.append("b.name = %s")
         values.append(params["building"])
-    if params.get("self_open_only"):
+    if params.get("self_open_only") is True:
         where.append("b.self_open_supported = 1")
+    elif params.get("self_open_only") is False:
+        where.append("(b.self_open_supported = 0 OR b.self_open_supported IS NULL)")
     if params.get("has_elevator") is not None:
         where.append("b.has_elevator = %s")
         values.append(1 if params["has_elevator"] else 0)

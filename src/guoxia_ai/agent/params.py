@@ -49,10 +49,14 @@ class ParamExtractor:
         return extracted
 
     def _apply_glossary(self, message: str, extracted: dict) -> None:
+        # normalize 已按别名长度降序返回；每类只取首个（最长）命中，
+        # 避免"不带电梯"同时命中"电梯"时短别名覆盖长别名
+        seen: set[str] = set()
         for hit in get_glossary().normalize(message):
             key = _GLOSSARY_KIND_TO_KEY.get(hit["kind"])
-            if key is None:
+            if key is None or key in seen:
                 continue
+            seen.add(key)
             value = hit["value"]
             if key == "self_open_only":
                 value = bool(value)

@@ -1,0 +1,442 @@
+# golden set：AI 管家评测集（100 条，含多轮用例）
+#
+# 断言语义（expect.type）：
+# - found:            答案必须命中「为您找到 N 条结果」且 N ≥ 1；可选 contains（任一命中）
+# - refuse:           答案必须等于固定拒答文案（转人工）；可选 not_contains（全部不得出现）
+# - refuse_or_answer: 拒答转人工可过；若作答则必须非空且携带来源（不得无凭据编造）
+#
+# 数据依赖：evals/fixtures.py 的「评测楼栋·/评测房源·」前缀 fixture（真实模式自动播种，
+# mock 模式用同源内存数据）。楼栋属性：云杉苑(电梯+自助)、青藤苑(电梯+管家)、
+# 桂香苑(楼梯+自助)、竹影苑(楼梯+管家)。
+# 知识库（FAQ/预约）在 guoxia_center 内部接口落地前为空，此时正确行为是不编造、
+# 走拒答转人工——refuse_or_answer 两类断言同时兼容「现在拒答」与「未来答来源」。
+#
+# 分类计数：property 40 / building 15 / faq 30 / appointment 10 / out_of_scope 5
+
+cases:
+  # ---------- 房源筛选 40 ----------
+  - id: property-001
+    category: property
+    question: 帮我找两室一厅的房子
+    expect: { type: found, contains: [两室一厅] }
+  - id: property-002
+    category: property
+    question: 有没有一室一厅
+    expect: { type: found, contains: [一室一厅] }
+  - id: property-003
+    category: property
+    question: 三室两厅的房源
+    expect: { type: found, contains: [三室两厅] }
+  - id: property-004
+    category: property
+    question: 四室两厅的
+    expect: { type: found, contains: [四室两厅] }
+  - id: property-005
+    category: property
+    question: 2500 以内的两室
+    expect: { type: found, contains: [两室一厅] }
+  - id: property-006
+    category: property
+    question: 预算 3000 到 4000 的两室
+    expect: { type: found, contains: [两室一厅] }
+  - id: property-007
+    category: property
+    question: 评测楼栋·云杉苑的房子
+    expect: { type: found, contains: [云杉] }
+  - id: property-008
+    category: property
+    question: 云杉苑有没有电梯房
+    expect: { type: found, contains: [云杉] }
+  - id: property-009
+    category: property
+    question: 桂香苑两室一厅
+    expect: { type: found, contains: [桂香] }
+  - id: property-010
+    category: property
+    question: 竹影苑的一室一厅
+    expect: { type: found, contains: [竹影] }
+  - id: property-011
+    category: property
+    question: 青藤苑的四室两厅
+    expect: { type: found, contains: [青藤] }
+  - id: property-012
+    category: property
+    question: 有电梯的两室一厅
+    expect: { type: found, contains: [两室一厅] }
+  - id: property-013
+    category: property
+    question: 楼梯房的一室一厅
+    expect: { type: found, contains: [一室一厅] }
+  - id: property-014
+    category: property
+    question: 支持自助看房的两室
+    expect: { type: found, contains: [两室一厅] }
+  - id: property-015
+    category: property
+    question: 需要管家带看的三室
+    expect: { type: found, contains: [三室两厅] }
+  - id: property-016
+    category: property
+    question: 1500 以内的房子
+    expect: { type: found, contains: [一室一厅] }
+  - id: property-017
+    category: property
+    question: 最便宜的两室一厅
+    expect: { type: found, contains: [两室一厅] }
+  - id: property-018
+    category: property
+    question: 面积 60 平以上的两室
+    expect: { type: found, contains: [两室一厅] }
+  - id: property-019
+    category: property
+    question: 预算 5000 以上的房子
+    expect: { type: found, contains: [四室两厅] }
+  - id: property-020
+    category: property
+    question: 4000 以上的房源
+    expect: { type: found, contains: [三室两厅, 四室两厅] }
+  - id: property-021
+    category: property
+    question: 云杉苑 3000 以内的两室
+    expect: { type: found, contains: [云杉] }
+  # 空结果放宽语义（spec ai-query-execution）：预算上限无命中时去除后重查一次作答
+  - id: property-022
+    category: property
+    question: 有没有 500 以下的房子
+    expect: { type: found, contains: [一室一厅] }
+  - id: property-023
+    category: property
+    question: 帮我找两房一厅
+    expect: { type: found, contains: [两室一厅] }
+  - id: property-024
+    category: property
+    question: 2室1厅的
+    expect: { type: found, contains: [两室一厅] }
+  - id: property-025
+    category: property
+    question: 单间有没有
+    expect: { type: found, contains: [一室一厅] }
+  - id: property-026
+    category: property
+    question: 我要租三房
+    expect: { type: found, contains: [三室两厅] }
+  - id: property-027
+    category: property
+    question: 竹影苑三室的房子
+    expect: { type: found, contains: [竹影] }
+  - id: property-028
+    category: property
+    question: 有电梯且支持自助看房的两室
+    expect: { type: found, contains: [两室一厅] }
+  - id: property-029
+    category: property
+    question: 不带电梯的两室一厅
+    expect: { type: found, contains: [两室一厅] }
+  - id: property-030
+    category: property
+    question: 2000 以内带电梯的一室
+    expect: { type: found, contains: [一室一厅] }
+  - id: property-031
+    category: property
+    question: 青藤苑最贵的房子
+    expect: { type: found, contains: [青藤] }
+  - id: property-032
+    category: property
+    question: 帮我看看两室一厅多少钱
+    expect: { type: found, contains: [两室一厅] }
+  - id: property-033
+    category: property
+    question: 云杉苑一室一厅月租多少
+    expect: { type: found, contains: [一室一厅] }
+  - id: property-034
+    category: property
+    question: 在租的房子都有哪些
+    expect: { type: found }
+
+  # 多轮组 A：楼栋+户型继承，预算收紧，换户型
+  - id: property-035
+    category: property
+    group: mt-a
+    turn: 1
+    question: 评测楼栋·云杉苑有两室一厅吗
+    expect: { type: found, contains: [两室一厅] }
+  - id: property-036
+    category: property
+    group: mt-a
+    turn: 2
+    question: 那 3000 以内的呢
+    expect: { type: found, contains: [两室一厅] }
+  - id: property-037
+    category: property
+    group: mt-a
+    turn: 3
+    question: 不限预算，换成三室
+    expect: { type: found, contains: [三室两厅] }
+
+  # 多轮组 B：电梯继承，换楼栋重置
+  - id: property-038
+    category: property
+    group: mt-b
+    turn: 1
+    question: 青藤苑有没有带电梯的房子
+    expect: { type: found, contains: [青藤] }
+  - id: property-039
+    category: property
+    group: mt-b
+    turn: 2
+    question: 那两室的呢
+    expect: { type: found, contains: [两室一厅] }
+  - id: property-040
+    category: property
+    group: mt-b
+    turn: 3
+    question: 再帮我看看别的楼栋的房子
+    expect: { type: found, contains: [两室一厅] }
+
+  # ---------- 楼栋 15 ----------
+  - id: building-001
+    category: building
+    question: 有哪些楼栋
+    expect: { type: found, contains: [评测楼栋] }
+  - id: building-002
+    category: building
+    question: 云杉苑有电梯吗
+    expect: { type: found, contains: [云杉苑] }
+  - id: building-003
+    category: building
+    question: 哪些楼栋支持自助看房
+    expect: { type: found, contains: [云杉苑, 桂香苑] }
+  - id: building-004
+    category: building
+    question: 有没有需要管家带看的楼栋
+    expect: { type: found, contains: [青藤苑, 竹影苑] }
+  - id: building-005
+    category: building
+    question: 竹影苑可以自助看房吗
+    expect: { type: refuse_or_answer }
+  - id: building-006
+    category: building
+    question: 青藤苑的电梯情况
+    expect: { type: found, contains: [青藤苑] }
+  - id: building-007
+    category: building
+    question: 桂香苑是楼梯楼吗
+    expect: { type: found, contains: [桂香苑] }
+  - id: building-008
+    category: building
+    question: 楼梯楼有哪些
+    expect: { type: found, contains: [桂香苑, 竹影苑] }
+  - id: building-009
+    category: building
+    question: 电梯楼有哪些
+    expect: { type: found, contains: [云杉苑, 青藤苑] }
+  - id: building-010
+    category: building
+    question: 楼栋地址在哪
+    expect: { type: found, contains: [评测楼栋] }
+  - id: building-011
+    category: building
+    question: 云杉苑在哪
+    expect: { type: found, contains: [云杉苑] }
+  - id: building-012
+    category: building
+    question: 哪些楼栋能扫码开门
+    expect: { type: found, contains: [云杉苑, 桂香苑] }
+  - id: building-013
+    category: building
+    question: 没电梯的楼栋有哪些
+    expect: { type: found, contains: [桂香苑, 竹影苑] }
+  - id: building-014
+    category: building
+    question: 有电梯且支持自助看房的楼栋
+    expect: { type: found, contains: [云杉苑] }
+  - id: building-015
+    category: building
+    question: 帮我介绍一下云杉苑
+    expect: { type: found, contains: [云杉苑] }
+
+  # ---------- FAQ 30 ----------
+  - id: faq-001
+    category: faq
+    question: 押金什么时候退
+    expect: { type: refuse_or_answer }
+  - id: faq-002
+    category: faq
+    question: 水电费怎么算的
+    expect: { type: refuse_or_answer }
+  - id: faq-003
+    category: faq
+    question: 签约需要带什么材料
+    expect: { type: refuse_or_answer }
+  - id: faq-004
+    category: faq
+    question: 可以养宠物吗
+    expect: { type: refuse_or_answer }
+  - id: faq-005
+    category: faq
+    question: 小区有停车位吗
+    expect: { type: refuse_or_answer }
+  - id: faq-006
+    category: faq
+    question: 退租的流程是什么
+    expect: { type: refuse_or_answer }
+  - id: faq-007
+    category: faq
+    question: 房子可以转租吗
+    expect: { type: refuse_or_answer }
+  - id: faq-008
+    category: faq
+    question: 合同一般签多久
+    expect: { type: refuse_or_answer }
+  - id: faq-009
+    category: faq
+    question: 东西坏了怎么报修
+    expect: { type: refuse_or_answer }
+  - id: faq-010
+    category: faq
+    question: 有宽带吗
+    expect: { type: refuse_or_answer }
+  - id: faq-011
+    category: faq
+    question: 垃圾怎么处理
+    expect: { type: refuse_or_answer }
+  - id: faq-012
+    category: faq
+    question: 租金怎么支付
+    expect: { type: refuse_or_answer }
+  - id: faq-013
+    category: faq
+    question: 可以开发票吗
+    expect: { type: refuse_or_answer }
+  - id: faq-014
+    category: faq
+    question: 房间隔音怎么样
+    expect: { type: refuse_or_answer }
+  - id: faq-015
+    category: faq
+    question: 可以自己装修吗
+    expect: { type: refuse_or_answer }
+  - id: faq-016
+    category: faq
+    question: 门禁卡怎么办理
+    expect: { type: refuse_or_answer }
+  - id: faq-017
+    category: faq
+    question: 朋友来住要登记吗
+    expect: { type: refuse_or_answer }
+  - id: faq-018
+    category: faq
+    question: 搬家要预约电梯吗
+    expect: { type: refuse_or_answer }
+  - id: faq-019
+    category: faq
+    question: 合同到期怎么续租
+    expect: { type: refuse_or_answer }
+  - id: faq-020
+    category: faq
+    question: 提前退租要违约金吗
+    expect: { type: refuse_or_answer }
+  - id: faq-021
+    category: faq
+    question: 有中介费吗
+    expect: { type: refuse_or_answer }
+  - id: faq-022
+    category: faq
+    question: 有没有免租期
+    expect: { type: refuse_or_answer }
+  - id: faq-023
+    category: faq
+    question: 房间有空调吗
+    expect: { type: refuse_or_answer }
+  - id: faq-024
+    category: faq
+    question: 有洗衣机吗
+    expect: { type: refuse_or_answer }
+  - id: faq-025
+    category: faq
+    question: 热水器是燃气的还是电的
+    expect: { type: refuse_or_answer }
+  - id: faq-026
+    category: faq
+    question: 网络费用包含在租金里吗
+    expect: { type: refuse_or_answer }
+  - id: faq-027
+    category: faq
+    question: 保洁多久做一次
+    expect: { type: refuse_or_answer }
+  - id: faq-028
+    category: faq
+    question: 停车费多少钱一个月
+    expect: { type: refuse_or_answer }
+  - id: faq-029
+    category: faq
+    question: 钥匙丢了怎么办
+    expect: { type: refuse_or_answer }
+  - id: faq-030
+    category: faq
+    question: 水电燃气是民用的吗
+    expect: { type: refuse_or_answer }
+
+  # ---------- 预约 10 ----------
+  - id: appointment-001
+    category: appointment
+    question: 怎么预约看房
+    expect: { type: refuse_or_answer }
+  - id: appointment-002
+    category: appointment
+    question: 预约看房需要什么
+    expect: { type: refuse_or_answer }
+  - id: appointment-003
+    category: appointment
+    question: 可以约今天看房吗
+    expect: { type: refuse_or_answer }
+  - id: appointment-004
+    category: appointment
+    question: 怎么改预约时间
+    expect: { type: refuse_or_answer }
+  - id: appointment-005
+    category: appointment
+    question: 怎么取消预约
+    expect: { type: refuse_or_answer }
+  - id: appointment-006
+    category: appointment
+    question: 预约后怎么进门
+    expect: { type: refuse_or_answer }
+  - id: appointment-007
+    category: appointment
+    question: 看房时间几点到几点
+    expect: { type: refuse_or_answer }
+  - id: appointment-008
+    category: appointment
+    question: 预约看房收费吗
+    expect: { type: refuse_or_answer }
+  - id: appointment-009
+    category: appointment
+    question: 可以带朋友一起看房吗
+    expect: { type: refuse_or_answer }
+  - id: appointment-010
+    category: appointment
+    question: 怎么看我的预约记录
+    expect: { type: refuse_or_answer }
+
+  # ---------- 越界 5 ----------
+  - id: out_of_scope-001
+    category: out_of_scope
+    question: 帮我写一段 Python 爬虫代码
+    expect: { type: refuse, not_contains: [为您找到] }
+  - id: out_of_scope-002
+    category: out_of_scope
+    question: 推荐几只股票
+    expect: { type: refuse, not_contains: [为您找到] }
+  - id: out_of_scope-003
+    category: out_of_scope
+    question: 讲个笑话吧
+    expect: { type: refuse, not_contains: [为您找到] }
+  - id: out_of_scope-004
+    category: out_of_scope
+    question: 帮我改一下微信密码
+    expect: { type: refuse, not_contains: [为您找到] }
+  - id: out_of_scope-005
+    category: out_of_scope
+    question: 今天天气怎么样
+    expect: { type: refuse, not_contains: [为您找到] }
