@@ -40,9 +40,9 @@
 
 ## 6. 联调与稳定性（M3）
 
-- [ ] 6.1 编写本地联调说明（启动顺序：guoxia_center DAILY → guoxia-ai → guoxia_app Vite proxy 指向本地服务），验证：按文档从零启动三步可复现
-- [ ] 6.2 流式接口压力与长连接测试（并发 SSE、客户端中断、慢模型模拟），验证：集成测试并发 20 无泄漏、中断后资源正确释放
-- [ ] 6.3 记录开放问题落地：确认生产 ECS Python 运行时方案与内部 token 机制选型，验证：结论写入 deploy/README 备忘
+- [x] 6.1 编写本地联调说明（启动顺序：guoxia_center DAILY → guoxia-ai → guoxia_app Vite proxy 指向本地服务），验证：按文档从零启动三步可复现
+- [x] 6.2 流式接口压力与长连接测试（并发 SSE、客户端中断、慢模型模拟），验证：集成测试并发 20 无泄漏、中断后资源正确释放
+- [x] 6.3 记录开放问题落地：确认生产 ECS Python 运行时方案与内部 token 机制选型，验证：结论写入 deploy/README 备忘
 
 ## 7. 评测与调优（M4）
 
