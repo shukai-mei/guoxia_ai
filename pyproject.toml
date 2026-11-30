@@ -16,6 +16,7 @@ dependencies = [
     "apscheduler>=3.10",
     "pydantic>=2.7",
     "pyyaml>=6.0",
+    "tokenizers>=0.15",
 ]
 
 [dependency-groups]
@@ -29,10 +30,11 @@ dev = [
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
-# chromadb 传递依赖 onnxruntime（默认 ONNX 嵌入函数）；本项目始终注入自有
-# DashScope 嵌入，锁定旧版仅为兼容 macOS x86_64（新版已停发该平台 wheel）
+# chromadb 传递依赖 onnxruntime（默认 ONNX 嵌入函数）；本项目自有本地 BGE 嵌入
+# 直接经 onnxruntime 推理。锁定 onnxruntime==1.17.1 仅为兼容 macOS x86_64
+# （新版已停发该平台 wheel）；1.17.x 按 NumPy 1.x 编译，故 numpy 一并锁 <2。
 [tool.uv]
-override-dependencies = ["onnxruntime==1.17.1"]
+override-dependencies = ["onnxruntime==1.17.1", "numpy<2"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/guoxia_ai"]

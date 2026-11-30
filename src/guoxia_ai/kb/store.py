@@ -100,14 +100,14 @@ class _EmbeddingAdapter(EmbeddingFunction):
 
     @staticmethod
     def name() -> str:
-        return "guoxia-dashscope-v1"
+        return "guoxia-bge-v1"
 
     def get_config(self) -> dict:
         return {}
 
     @classmethod
     def build_from_config(cls, config: dict) -> "_EmbeddingAdapter":
-        # 集合从磁盘重载时经配置重建：回落到默认 DashScope 嵌入
+        # 集合从磁盘重载时经配置重建：回落到默认本地 BGE 嵌入
         from .embedding import EmbeddingClient
 
         return cls(EmbeddingClient().embed_texts)

@@ -1,5 +1,6 @@
 import os
 from dataclasses import dataclass
+from pathlib import Path
 
 
 def _as_bool(value) -> bool:
@@ -48,6 +49,7 @@ class Settings:
     sql_promotion_threshold_count: int
     sql_promotion_pass_rate: float
     data_dir: str
+    embedding_model_dir: str
 
     @property
     def active_model(self) -> str:
@@ -88,6 +90,10 @@ def load_settings(env=None) -> Settings:
         sql_promotion_threshold_count=_as_int(get("SQL_PROMOTION_THRESHOLD_COUNT", "10")),
         sql_promotion_pass_rate=_as_float(get("SQL_PROMOTION_PASS_RATE", "0.9")),
         data_dir=get("DATA_DIR", "data"),
+        embedding_model_dir=get(
+            "EMBEDDING_MODEL_DIR",
+            str(Path(__file__).resolve().parents[2] / "models" / "bge-small-zh-v1.5"),
+        ),
     )
 
 

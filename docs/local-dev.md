@@ -8,6 +8,7 @@
 - Maven：`~/dev/tools/apache-maven-3.9.16`
 - uv + Python 3.12（`uv run` 自动使用仓库 `.python-version`）
 - Node.js（guoxia_app 前端）
+- 本地嵌入模型（首次联调执行一次）：`./scripts/download-embedding-model.sh`（约 90MB，下载到 `models/bge-small-zh-v1.5`，不入库）
 - 凭据一律来自本地 `~/Desktop/guoxia_file/secret.txt`，**禁止写入仓库或提交**
 
 ## 第 1 步：guoxia_center DAILY（端口 8080）
@@ -30,7 +31,7 @@ MYSQL_PASSWORD=<secret.txt 中的数据库密码> \
 cd ~/IdeaProjects/guoxia-ai
 export LLM_PROVIDER=deepseek            # 对话模型提供方：deepseek 或 qwen（默认）
 export DEEPSEEK_API_KEY=<DeepSeek 控制台的 key>   # LLM_PROVIDER=deepseek 时必填
-# export DASHSCOPE_API_KEY=<DashScope 控制台的 key>  # 仅 qwen 提供方或知识库嵌入需要
+# export DASHSCOPE_API_KEY=<DashScope 控制台的 key>  # 仅 LLM_PROVIDER=qwen 时需要
 export MYSQL_READONLY_DSN='mysql://guoxia_db:<密码>@rm-bp1wsnoz8829b3h760o.mysql.rds.aliyuncs.com:3306/lease_center_test'
 export CENTER_BASE_URL=http://localhost:8080
 export CENTER_INTERNAL_TOKEN=<联调期可留空，guoxia_center 内部接口落地后填入>
@@ -39,7 +40,7 @@ uv run uvicorn guoxia_ai.main:app --port 8000 --reload
 
 - 可选开关：`FREE_SQL_ENABLED=true`（默认关）、`SEMANTIC_CACHE_ENABLED=true`（默认关）、`DAILY_COST_CAP`（默认 0 不限额）。全部环境变量见 `src/guoxia_ai/config.py`。
 - 数据目录默认 `./data`（chroma/checkpoints.db/app.db），可用 `DATA_DIR` 覆盖；清空目录即重置知识库与会话。
-- 知识库同步启动即后台执行，guoxia_center 未就绪或 token 缺失时仅告警重试，不阻塞服务。注意知识库嵌入目前走百炼 text-embedding-v3（`DASHSCOPE_API_KEY`），与对话模型提供方无关。
+- 知识库同步启动即后台执行，guoxia_center 未就绪或 token 缺失时仅告警重试，不阻塞服务。嵌入为本地 ONNX 模型（bge-small-zh-v1.5），与对话模型提供方无关；模型文件缺失时报错提示先跑下载脚本。
 - 验证：
   ```bash
   curl -s localhost:8000/health                       # {"status":"ok"}
@@ -64,6 +65,7 @@ npm run dev
 ## 常见坑
 
 - **聊天返回「服务暂不可用」**：`LLM_PROVIDER` 对应的模型 key 未设置/失效——deepseek 提供方只认 `DEEPSEEK_API_KEY`，qwen 提供方只认 `DASHSCOPE_API_KEY`。key 为空时模型调用直接抛错，路由层捕获后统一返回 error 事件。
+- **知识库报「嵌入模型文件缺失」**：未下载本地模型，执行 `./scripts/download-embedding-model.sh`（可用 `EMBEDDING_MODEL_DIR` 指定其他目录）。
 - **端口 8000 已被占**：改 `--port`，并把 `VITE_AI_PROXY_TARGET` 指过去。
 - **测试库连不上**：旧 `rwlb` 域名已失效，必须用 `rm-bp1wsnoz8829b3h760o.mysql.rds.aliyuncs.com`。
 - **改了 glossary.yaml 不生效**：加 `--reload` 才热载；生产不带 reload。

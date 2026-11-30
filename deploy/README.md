@@ -17,7 +17,7 @@
 
 ## 部署形态
 
-- 与 guoxia_center 同机（或独立实例）：uvicorn 单进程、端口 8000、无状态；数据目录（chroma/checkpoints.db/app.db）落持久盘，可通过 `DATA_DIR` 指定。
+- 与 guoxia_center 同机（或独立实例）：uvicorn 单进程、端口 8000、无状态；数据目录（chroma/checkpoints.db/app.db）落持久盘，可通过 `DATA_DIR` 指定。注意嵌入函数名已随本地化改为 `guoxia-bge-v1`（原 `guoxia-dashscope-v1`）：若旧 chroma 集合存在，首次启动前清空 `DATA_DIR` 下的 chroma 目录，全量同步会重建索引。
 - systemd 单元要点：`WorkingDirectory`=部署目录；`ExecStart`=`<venv>/bin/uvicorn guoxia_ai.main:app --host 127.0.0.1 --port 8000`；`Restart=on-failure`；凭证走 `EnvironmentFile`，禁止写入单元文件与仓库。
 - nginx（生产批次执行）：
   ```nginx
@@ -31,7 +31,7 @@
 
 参照 guoxia_center 线上/线下拆分模式：
 
-- `deploy-ai.sh`（线上）：远端执行，构建产物不夹带凭证；凭证由服务器 `EnvironmentFile` 与 `t_app_config`（PRD 行）提供。
+- `deploy-ai.sh`（线上）：远端执行，构建产物不夹带凭证；凭证由服务器 `EnvironmentFile` 与 `t_app_config`（PRD 行）提供。首次执行前先跑 `scripts/download-embedding-model.sh` 下载本地嵌入模型（约 90MB，不入库）。
 - `deploy-ai-daily.sh`（线下）：本机 DAILY 联调自动化，对应 `docs/local-dev.md` 第 2 步。
 
 ## 生产环境变量清单
@@ -41,7 +41,8 @@
 | `APP_ENV` | 环境标识 | `PRD` |
 | `LLM_PROVIDER` | 模型提供方（`deepseek`/`qwen`，默认 `qwen`） | `deepseek` |
 | `DEEPSEEK_API_KEY` | deepseek 提供方凭证（`LLM_PROVIDER=deepseek` 时为主模型凭证） | DeepSeek 控制台 |
-| `DASHSCOPE_API_KEY` | qwen 提供方凭证 / 知识库嵌入（text-embedding-v3）凭证 | DashScope 控制台 |
+| `DASHSCOPE_API_KEY` | qwen 提供方凭证（仅 `LLM_PROVIDER=qwen` 时使用；嵌入已本地化，不再走百炼） | DashScope 控制台 |
+| `EMBEDDING_MODEL_DIR` | 本地嵌入模型目录（bge-small-zh-v1.5 的 model.onnx + tokenizer.json） | 默认 `<部署目录>/models/bge-small-zh-v1.5` |
 | `MYSQL_READONLY_DSN` | RDS 只读账号（SELECT 白名单五张表） | `mysql://ai_ro:…@…/lease_center` |
 | `CENTER_BASE_URL` | guoxia_center 地址 | 生产域名或内网地址 |
 | `CENTER_INTERNAL_TOKEN` | 与 guoxia_center 内部接口约定的静态 token | `t_system_config` 同值 |
