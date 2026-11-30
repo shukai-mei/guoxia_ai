@@ -13,6 +13,13 @@ def _as_int(value, default: int = 0) -> int:
         return default
 
 
+def _as_float(value, default: float = 0.0) -> float:
+    try:
+        return float(str(value).strip())
+    except (TypeError, ValueError):
+        return default
+
+
 @dataclass(frozen=True)
 class Settings:
     app_env: str
@@ -27,6 +34,9 @@ class Settings:
     center_base_url: str
     center_internal_token: str
     free_sql_enabled: bool
+    router_confidence_threshold: float
+    kb_min_similarity: float
+    kb_sync_interval_minutes: int
     daily_cost_cap: int
     data_dir: str
 
@@ -48,6 +58,11 @@ def load_settings(env=None) -> Settings:
         center_base_url=get("CENTER_BASE_URL", ""),
         center_internal_token=get("CENTER_INTERNAL_TOKEN", ""),
         free_sql_enabled=_as_bool(get("FREE_SQL_ENABLED", "false")),
+        router_confidence_threshold=_as_float(
+            get("ROUTER_CONFIDENCE_THRESHOLD", "0.6")
+        ),
+        kb_min_similarity=_as_float(get("KB_MIN_SIMILARITY", "0.5")),
+        kb_sync_interval_minutes=_as_int(get("KB_SYNC_INTERVAL_MINUTES", "5")),
         daily_cost_cap=_as_int(get("DAILY_COST_CAP", "0")),
         data_dir=get("DATA_DIR", "data"),
     )
