@@ -1,17 +1,19 @@
 import json
+import logging
 import uuid
 from typing import AsyncGenerator
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from ..agent.graph import build_graph
+from ..agent.guardrails import mask_phone
+from ..agent.memory import is_anaphoric, normalize_question
 from ..config import settings
 
-router = APIRouter()
+logger = logging.getLogger(__name__)
 
-_graph = build_graph()
+router = APIRouter()
 
 
 class ChatRequest(BaseModel):
@@ -27,23 +29,58 @@ def _chunks(text: str, size: int = 4) -> list[str]:
     return [text[i : i + size] for i in range(0, len(text), size)]
 
 
-async def _event_stream(req: ChatRequest) -> AsyncGenerator[str, None]:
-    session_id = req.session_id or uuid.uuid4().hex
+def _round_hint(answer: str, rounds: int, max_rounds: int) -> str:
+    if rounds >= max_rounds:
+        return f"{answer}\n（本次对话已达轮数上限，建议开启新话题重新开始。）"
+    return answer
+
+
+async def _event_stream(req: ChatRequest, bundle, session_id: str) -> AsyncGenerator[str, None]:
     yield _sse("meta", {"session_id": session_id, "model": settings.qwen_primary_model})
+    message = mask_phone(req.message)  # 落盘与进模型前脱敏
+    store = bundle.session_store
+
+    # 语义缓存：仅独立完整提问命中；含指代或未开启时跳过
+    if (
+        settings.semantic_cache_enabled
+        and store is not None
+        and not is_anaphoric(message)
+        and (cached := await store.cache_get(normalize_question(message))) is not None
+    ):
+        await store.touch(session_id)
+        for chunk in _chunks(mask_phone(cached["answer"])):
+            yield _sse("token", {"text": chunk})
+        yield _sse("done", {"sources": cached["sources"], "cache": True})
+        return
+
+    rounds = await store.touch(session_id) if store is not None else 0
     try:
         yield _sse("status", {"text": "正在思考..."})
-        result = await _graph.ainvoke({"messages": [("user", req.message)]})
-        for chunk in _chunks(result.get("answer") or ""):
+        result = await bundle.graph.ainvoke(
+            {"messages": [("user", message)]},
+            config={"configurable": {"bundle": bundle, "thread_id": session_id}},
+        )
+        answer = mask_phone(result.get("answer") or "")  # 输出二次脱敏
+        answer = _round_hint(answer, rounds, settings.session_max_rounds)
+        sources = result.get("sources") or []
+        for chunk in _chunks(answer):
             yield _sse("token", {"text": chunk})
-        yield _sse("done", {"sources": result.get("sources") or []})
+        yield _sse("done", {"sources": sources})
+        if bundle.tracker is not None:
+            await bundle.tracker.spend(message, answer)
+        if store is not None and answer and not is_anaphoric(message):
+            await store.cache_put(normalize_question(message), answer, sources)
     except Exception:
+        logger.exception("聊天处理失败")
         yield _sse("error", {"message": "服务暂不可用，请稍后再试"})
 
 
 @router.post("/chat")
-async def chat(req: ChatRequest) -> StreamingResponse:
+async def chat(req: ChatRequest, request: Request) -> StreamingResponse:
+    bundle = request.app.state.bundle
+    session_id = req.session_id or uuid.uuid4().hex
     return StreamingResponse(
-        _event_stream(req),
+        _event_stream(req, bundle, session_id),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )

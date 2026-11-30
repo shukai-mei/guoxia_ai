@@ -19,6 +19,7 @@ class Glossary:
     synonyms: dict[str, dict] = field(default_factory=dict)
     query_rules: list[str] = field(default_factory=list)
     few_shots: list[dict] = field(default_factory=list)
+    sql_few_shots: list[dict] = field(default_factory=list)
 
     def normalize(self, text: str) -> list[dict]:
         """返回文本中命中的规范条件列表（长别名优先，避免子串误命中）。"""
@@ -32,6 +33,13 @@ class Glossary:
         cond = self.synonyms.get(alias)
         return dict(cond) if cond else None
 
+    def column_whitelist(self) -> dict[str, set[str]]:
+        """表→允许列白名单，供校验墙机械化引用（词表即 schema 事实源）。"""
+        return {
+            entity["table"]: {col["name"] for col in entity.get("columns", [])}
+            for entity in self.entities
+        }
+
 
 def parse_glossary(raw: dict) -> Glossary:
     synonyms: dict[str, dict] = {}
@@ -44,6 +52,7 @@ def parse_glossary(raw: dict) -> Glossary:
         synonyms=synonyms,
         query_rules=list(raw.get("query_rules", [])),
         few_shots=list(raw.get("few_shots", [])),
+        sql_few_shots=list(raw.get("sql_few_shots", [])),
     )
 
 

@@ -6,29 +6,50 @@ entities:
     concept: 房源
     description: 在架出租房源，含户型、面积、月租金
     columns:
+      - { name: id, meaning: 房源主键 }
       - { name: title, meaning: 房源标题 }
-      - { name: layout, meaning: 户型，如 "两室一厅" }
+      - { name: location, meaning: 位置，如 "二区一巷二栋 304" }
+      - { name: layout, meaning: 户型，中文存储如 "两室一厅" }
       - { name: area, meaning: 面积（平方米） }
       - { name: rent, meaning: 月租金（元） }
+      - { name: description, meaning: 房源描述 }
+      - { name: contact, meaning: 联系方式 }
+      - { name: building_id, meaning: 关联楼栋主键 }
+      - { name: ttlock_lock_id, meaning: 通通锁锁具编号 }
       - { name: status, meaning: AVAILABLE 上架 / OFF_SHELF 下架 }
       - { name: rent_status, meaning: PENDING_RENT 待租出 / RENTED 已租出 }
-      - { name: building_id, meaning: 关联楼栋主键 }
+      - { name: created_at, meaning: 创建时间 }
+      - { name: updated_at, meaning: 更新时间 }
   - table: t_building
     concept: 楼栋
     description: 楼栋信息，含电梯、楼层、自助开门标识
     columns:
+      - { name: id, meaning: 楼栋主键 }
       - { name: name, meaning: 楼栋名称 }
       - { name: address, meaning: 地址 }
       - { name: has_elevator, meaning: 有无电梯，1 有 / 0 无 }
       - { name: total_floors, meaning: 总楼层 }
       - { name: elevator_ratio, meaning: 梯户比 }
+      - { name: delivery_facilities, meaning: 快递与生活配套描述 }
+      - { name: living_experience, meaning: 采光噪音体验描述 }
+      - { name: slot_start_time, meaning: 每日可约开始时间 }
+      - { name: slot_end_time, meaning: 每日可约结束时间 }
+      - { name: slot_duration_minutes, meaning: 时段长度（分钟） }
+      - { name: access_device_serial, meaning: 海康互联门禁设备序列号 }
+      - { name: housekeeper_id, meaning: 关联管家档案主键 }
       - { name: self_open_supported, meaning: 支持自助开门（1 支持；0 或 NULL 需管家带看） }
+      - { name: created_at, meaning: 创建时间 }
+      - { name: updated_at, meaning: 更新时间 }
   - table: t_housekeeper
     concept: 管家
     description: 楼栋管家档案
     columns:
+      - { name: id, meaning: 管家主键 }
       - { name: name, meaning: 管家名称 }
       - { name: contact, meaning: 微信号 }
+      - { name: qr_object_key, meaning: 二维码 OSS 对象 key }
+      - { name: created_at, meaning: 创建时间 }
+      - { name: updated_at, meaning: 更新时间 }
 
 # 口语 → 规范查询条件（layout 存储为中文户型如"两室一厅"，前缀匹配）
 synonyms:
@@ -79,3 +100,12 @@ few_shots:
     params: { reset: false, reset_keys: [building] }
   - question: 有没有支持自助看房的楼栋
     params: { self_open_only: true, reset: false, reset_keys: [] }
+
+# SQL 生成 few-shot（注入自由 SQL 通道提示词）
+sql_few_shots:
+  - question: 帮我找二区一巷二栋月租 2500 以内的两室房源
+    sql: SELECT p.id, p.title, p.layout, p.area, p.rent, b.name AS building_name FROM t_property p LEFT JOIN t_building b ON p.building_id = b.id WHERE p.status = 'AVAILABLE' AND p.rent_status = 'PENDING_RENT' AND b.name = '二区一巷二栋' AND p.layout LIKE '两室%' AND p.rent <= 2500 ORDER BY p.rent ASC LIMIT 20
+  - question: 哪些楼栋有电梯且支持自助看房
+    sql: SELECT b.id, b.name, b.has_elevator, b.self_open_supported FROM t_building b WHERE b.has_elevator = 1 AND b.self_open_supported = 1 ORDER BY b.id ASC LIMIT 20
+  - question: 面积最大的几套在租房源是哪些
+    sql: SELECT p.id, p.title, p.layout, p.area, p.rent FROM t_property p WHERE p.status = 'AVAILABLE' AND p.rent_status = 'PENDING_RENT' ORDER BY p.area DESC LIMIT 20

@@ -38,6 +38,14 @@ class Settings:
     kb_min_similarity: float
     kb_sync_interval_minutes: int
     daily_cost_cap: int
+    single_turn_token_cap: int
+    history_token_budget: int
+    recent_rounds: int
+    session_max_rounds: int
+    session_ttl_days: int
+    semantic_cache_enabled: bool
+    sql_promotion_threshold_count: int
+    sql_promotion_pass_rate: float
     data_dir: str
 
 
@@ -64,6 +72,14 @@ def load_settings(env=None) -> Settings:
         kb_min_similarity=_as_float(get("KB_MIN_SIMILARITY", "0.5")),
         kb_sync_interval_minutes=_as_int(get("KB_SYNC_INTERVAL_MINUTES", "5")),
         daily_cost_cap=_as_int(get("DAILY_COST_CAP", "0")),
+        single_turn_token_cap=_as_int(get("SINGLE_TURN_TOKEN_CAP", "4000")),
+        history_token_budget=_as_int(get("HISTORY_TOKEN_BUDGET", "2000")),
+        recent_rounds=_as_int(get("RECENT_ROUNDS", "10")),
+        session_max_rounds=_as_int(get("SESSION_MAX_ROUNDS", "30")),
+        session_ttl_days=_as_int(get("SESSION_TTL_DAYS", "7")),
+        semantic_cache_enabled=_as_bool(get("SEMANTIC_CACHE_ENABLED", "false")),
+        sql_promotion_threshold_count=_as_int(get("SQL_PROMOTION_THRESHOLD_COUNT", "10")),
+        sql_promotion_pass_rate=_as_float(get("SQL_PROMOTION_PASS_RATE", "0.9")),
         data_dir=get("DATA_DIR", "data"),
     )
 
