@@ -26,7 +26,13 @@ def test_normalize_matches_multiple_conditions():
 
 def test_no_hit_returns_empty():
     glossary = get_glossary()
-    assert glossary.normalize("水电费怎么算") == []
+    assert glossary.normalize("今天天气怎么样") == []
+
+
+def test_faq_synonyms_normalize():
+    glossary = get_glossary()
+    hits = glossary.normalize("有宽带吗")
+    assert {"kind": "faq", "value": "宽带"} in hits
 
 
 def _write_yaml(path, aliases):

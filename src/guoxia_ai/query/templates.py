@@ -19,8 +19,8 @@ def build_property_query(params: dict, relax_budget: bool = False) -> SqlQuery:
     where = [STATUS_FILTER]
     values: list = []
     if params.get("building"):
-        where.append("b.name = %s")
-        values.append(params["building"])
+        where.append("b.name LIKE %s")
+        values.append(f"%{params['building']}%")
     if params.get("layout"):
         where.append("p.layout LIKE %s")
         values.append(f"{params['layout']}%")
@@ -54,8 +54,8 @@ def build_building_query(params: dict) -> SqlQuery:
     where = ["1=1"]
     values: list = []
     if params.get("building"):
-        where.append("b.name = %s")
-        values.append(params["building"])
+        where.append("b.name LIKE %s")
+        values.append(f"%{params['building']}%")
     if params.get("self_open_only") is True:
         where.append("b.self_open_supported = 1")
     elif params.get("self_open_only") is False:
@@ -67,6 +67,6 @@ def build_building_query(params: dict) -> SqlQuery:
         "SELECT b.id, b.name, b.address, b.has_elevator, b.total_floors, "
         "b.elevator_ratio, b.self_open_supported, h.name AS housekeeper_name "
         "FROM t_building b LEFT JOIN t_housekeeper h ON b.housekeeper_id = h.id "
-        f"WHERE {' AND '.join(where)} ORDER BY b.id ASC LIMIT {RESULT_LIMIT}"
+        f"WHERE {' AND '.join(where)} ORDER BY b.id DESC LIMIT {RESULT_LIMIT}"
     )
     return SqlQuery(sql, tuple(values))

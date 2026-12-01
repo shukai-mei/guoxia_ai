@@ -49,6 +49,10 @@ class MockRouter:
     def reset(self) -> None:
         self._last_intent = None
 
+    def glossary_intent(self, message: str) -> dict | None:
+        # mock 模式按自身标记词路由，golden 期望与之一致；真实词表优先级由单元测试覆盖
+        return None
+
     def route(self, message: str) -> dict:
         if any(m in message for m in OUT_OF_SCOPE_MARKERS):
             intent = "chitchat"
@@ -126,7 +130,7 @@ class MockExecutor:
         values = list(params)
         result = {}
         for cond in (
-            "b.name = %s",
+            "b.name LIKE %s",
             "p.layout LIKE %s",
             "p.rent >= %s",
             "p.rent <= %s",
@@ -140,7 +144,7 @@ class MockExecutor:
         vals = self._marker_values(sql, params)
         result = []
         for row in building_rows():
-            if "b.name = %s" in sql and row["name"] != vals["b.name = %s"]:
+            if "b.name LIKE %s" in sql and str(vals["b.name LIKE %s"]).strip("%") not in row["name"]:
                 continue
             if "b.self_open_supported = 1" in sql and not row["self_open_supported"]:
                 continue
@@ -149,13 +153,15 @@ class MockExecutor:
             if "b.has_elevator = %s" in sql and row["has_elevator"] != vals["b.has_elevator = %s"]:
                 continue
             result.append(row)
+        if "ORDER BY b.id DESC" in sql:
+            result.sort(key=lambda r: r["id"], reverse=True)
         return result
 
     def _properties(self, sql, params):
         vals = self._marker_values(sql, params)
         result = []
         for row in property_rows():
-            if "b.name = %s" in sql and row["building_name"] != vals["b.name = %s"]:
+            if "b.name LIKE %s" in sql and str(vals["b.name LIKE %s"]).strip("%") not in row["building_name"]:
                 continue
             if "p.layout LIKE %s" in sql and not row["layout"].startswith(
                 str(vals["p.layout LIKE %s"]).rstrip("%")

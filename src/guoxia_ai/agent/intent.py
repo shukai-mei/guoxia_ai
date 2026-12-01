@@ -11,6 +11,7 @@ import re
 from langchain_core.language_models.chat_models import BaseChatModel
 
 from ..config import settings
+from ..glossary.loader import get_glossary
 from ..llm.models import build_llm
 from .state import ChatState
 
@@ -35,7 +36,21 @@ class IntentRouter:
             threshold if threshold is not None else settings.router_confidence_threshold
         )
 
+    @staticmethod
+    def glossary_intent(message: str) -> dict | None:
+        """词表硬分类：FAQ 词 → faq_query，户型词 → property_query；无命中返回 None。"""
+        kinds = {hit["kind"] for hit in get_glossary().normalize(message)}
+        if "faq" in kinds:
+            return {"intent": "faq_query", "confidence": 1.0, "fallback": False, "glossary": True}
+        if "layout" in kinds:
+            return {"intent": "property_query", "confidence": 1.0, "fallback": False, "glossary": True}
+        return None
+
     def route(self, message: str) -> dict:
+        # 词表命中为硬约束：FAQ 词与户型词机械定意图，不走模型，省一次调用且分类稳定
+        hit = self.glossary_intent(message)
+        if hit is not None:
+            return hit
         raw = self._ask(message)
         parsed = self._parse(raw)
         if parsed is None or parsed.get("confidence", 0) < self.threshold:

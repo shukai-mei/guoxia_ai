@@ -64,3 +64,36 @@ def test_route_intent_node_reads_last_human_message(monkeypatch):
     state = {"messages": [("human", "有没有两室一厅")]}
     update = route_intent_node(state)
     assert update["intent"] == "property_query"
+
+
+class _NeverCalledModel(BaseChatModel):
+    @property
+    def _llm_type(self) -> str:
+        return "fake"
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+        raise AssertionError("词表命中时不应调用模型")
+
+
+def test_glossary_faq_hit_routes_faq_without_model():
+    router = IntentRouter(model=_NeverCalledModel())
+    result = router.route("有宽带吗")
+    assert result == {"intent": "faq_query", "confidence": 1.0, "fallback": False, "glossary": True}
+
+
+def test_glossary_layout_hit_routes_property_without_model():
+    router = IntentRouter(model=_NeverCalledModel())
+    result = router.route("那两室的呢")
+    assert result == {
+        "intent": "property_query",
+        "confidence": 1.0,
+        "fallback": False,
+        "glossary": True,
+    }
+
+
+def test_glossary_faq_hit_wins_over_has_elevator():
+    router = IntentRouter(model=_NeverCalledModel())
+    result = router.route("搬家要预约电梯吗")
+    assert result["intent"] == "faq_query"
+    assert result["glossary"] is True

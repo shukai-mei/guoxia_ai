@@ -12,13 +12,13 @@ def test_property_query_builds_all_conditions():
     )
     assert "p.status = 'AVAILABLE'" in query.sql
     assert "p.rent_status = 'PENDING_RENT'" in query.sql
-    assert "b.name = %s" in query.sql
+    assert "b.name LIKE %s" in query.sql
     assert "p.layout LIKE %s" in query.sql
     assert "p.rent >= %s" in query.sql and "p.rent <= %s" in query.sql
     assert "b.self_open_supported = 1" in query.sql
     assert "b.has_elevator = %s" in query.sql
     assert query.sql.rstrip().endswith("LIMIT 20")
-    assert query.params == ("二区一巷二栋", "两室%", 1000, 2000, 1)
+    assert query.params == ("%二区一巷二栋%", "两室%", 1000, 2000, 1)
 
 
 def test_layout_uses_prefix_match():
@@ -45,6 +45,14 @@ def test_building_query_joins_housekeeper():
     assert "FROM t_building b LEFT JOIN t_housekeeper h ON b.housekeeper_id = h.id" in query.sql
     assert "b.self_open_supported = 1" in query.sql
     assert query.params == ()
+
+
+def test_building_name_uses_like_and_newest_first():
+    """楼栋名按包含匹配（用户常省略前缀），列表按 id 倒序（最新接入优先）。"""
+    query = build_building_query({"building": "云杉苑"})
+    assert "b.name LIKE %s" in query.sql
+    assert "ORDER BY b.id DESC" in query.sql
+    assert query.params == ("%云杉苑%",)
 
 
 def test_self_open_escort_filters_negative():

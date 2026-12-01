@@ -10,6 +10,9 @@ from guoxia_ai.routes import chat as chat_routes, sessions as session_routes
 
 
 class _Router:
+    def glossary_intent(self, message: str) -> dict | None:
+        return None
+
     def route(self, message: str) -> dict:
         return {"intent": "property_query", "confidence": 0.9, "fallback": False}
 

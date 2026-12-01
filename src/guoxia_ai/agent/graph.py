@@ -35,6 +35,9 @@ logger = logging.getLogger(__name__)
 
 DISPLAY_ROW_LIMIT = 5
 
+# 多轮指代词：命中且上一轮为结构化查询时沿用上一轮意图，避免"那/别的"类追问被 LLM 误分类
+_ANAPHORA_MARKERS = ("那", "别的", "换成", "还是", "再帮", "其他", "另外", "同样")
+
 
 @dataclass
 class GraphBundle:
@@ -79,7 +82,19 @@ async def guard_input_node(state: ChatState, config: RunnableConfig | None = Non
 def route_node(state: ChatState, config: RunnableConfig | None = None) -> dict:
     bundle = _bundle(config)
     router = bundle.router if bundle is not None and bundle.router else IntentRouter()
-    result = router.route(_last_user_text(state))
+    message = _last_user_text(state)
+    previous = state.get("intent")
+    # 优先级：词表硬分类 > 多轮指代继承 > 模型路由。
+    # 词表必须先于继承：如"那两室的呢"含户型词，即使上一轮是楼栋查询也须落房源查询。
+    result = router.glossary_intent(message)
+    if result is None:
+        if previous in ("property_query", "building_query") and any(
+            marker in message for marker in _ANAPHORA_MARKERS
+        ):
+            # 多轮追问沿袭上一轮结构化查询意图（路由只看本轮消息，指代词无法独立分类）
+            result = {"intent": previous, "confidence": 1.0, "fallback": False, "anaphora": True}
+        else:
+            result = router.route(message)
     logger.info(
         "intent=%s confidence=%.2f fallback=%s",
         result["intent"], result["confidence"], result["fallback"],

@@ -31,5 +31,5 @@
 - **代码仓库**：新建 guoxia-ai；guoxia_center（内部接口 + kb.docs + 列扩展）；guoxia_app（聊天 UI + 管理端知识库页面）。
 - **接口**：新增 POST /api/ai/chat（SSE）、GET/DELETE /api/ai/chat/{session_id}；guoxia_center 新增内部 GET /api/internal/ai/knowledge、POST /api/internal/ai/sync（webhook 触发）与 kb.docs 管理端读写接口。
 - **依赖**：guoxia-ai 使用 langgraph、langchain-core、langchain-openai、langchain-chroma、langgraph-checkpoint-sqlite、fastapi、uvicorn、sqlglot、aiomysql、apscheduler；guoxia_center 与 guoxia_app 无新依赖。
-- **外部系统**：DashScope（qwen-plus/qwen-turbo/text-embedding-v3，OpenAI 兼容端点直连）；DeepSeek（降级通道）；RDS MySQL（只读账号 + 白名单）。
+- **外部系统**：DashScope（qwen-plus/qwen-turbo，OpenAI 兼容端点直连）；DeepSeek（降级通道）；RDS MySQL（只读账号 + 白名单）；本地 ONNX bge-small-zh-v1.5（嵌入，模型文件脚本下载不入库）。
 - **风险**：小程序 web-view 对 SSE 的兼容性需走查验证；自由 SQL 通道有注入/越权风险（以只读账号+校验墙+超时纵深防御）；语料同步失败会导致回答陈旧（以水位+告警+过期拒答缓解）。

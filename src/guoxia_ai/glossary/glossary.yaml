@@ -78,6 +78,36 @@ synonyms:
   - aliases: [楼梯房, 没电梯, 无电梯, 不带电梯, 楼梯楼]
     kind: has_elevator
     value: 0
+  - aliases: [预约电梯, 电梯预约]
+    kind: faq
+    value: 电梯预约
+  - aliases: [宽带, 网费, 网络费用, 光纤]
+    kind: faq
+    value: 宽带
+  - aliases: [隔音, 噪音, 安静]
+    kind: faq
+    value: 隔音
+  - aliases: [空调]
+    kind: faq
+    value: 空调
+  - aliases: [洗衣机]
+    kind: faq
+    value: 洗衣机
+  - aliases: [热水器]
+    kind: faq
+    value: 热水器
+  - aliases: [退租, 转租, 续租, 押金, 违约金, 免租期]
+    kind: faq
+    value: 租约
+  - aliases: [水电费, 电费, 水费]
+    kind: faq
+    value: 水电费
+  - aliases: [签约, 合同]
+    kind: faq
+    value: 签约
+  - aliases: [停车位, 停车, 车位]
+    kind: faq
+    value: 停车
 
 # 硬约束规则（注入 SQL 生成提示词；M2 校验墙机械化引用）
 query_rules:

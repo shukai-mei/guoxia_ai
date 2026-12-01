@@ -25,7 +25,7 @@
 选 Python 的理由：agentic 生态最强且长期演进空间大；代价是新增一套 Python 部署管线——因是全新独立应用，风险被限制在该应用内部。编排层保持薄（图定义与 checkpointer 收敛在少量文件），保留未来迁移余地。
 
 ### D2. 模型直连：DashScope OpenAI 兼容端点 + DeepSeek 降级
-主模型 qwen-plus（生成）/ qwen-turbo（意图路由与摘要），经 `https://dashscope.aliyuncs.com/compatible-mode/v1` 直连；备选 DeepSeek 官方 API。嵌入用 text-embedding-v3（1024 维）。
+主模型 qwen-plus（生成）/ qwen-turbo（意图路由与摘要），经 `https://dashscope.aliyuncs.com/compatible-mode/v1` 直连；备选 DeepSeek 官方 API。嵌入用本地 ONNX bge-small-zh-v1.5（512 维，CPU 推理，免嵌入 API 成本与网络依赖）。
 备选：自部署开源模型（无 GPU、时延与效果不划算，排除）；云托管 RAG 服务（用户明确排除）。
 
 ### D3. 语义层：领域词表 YAML（ontology-lite）而非 OWL/SHACL/GraphDB

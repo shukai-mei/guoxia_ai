@@ -3,6 +3,7 @@ from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
 from guoxia_ai.agent.graph import GraphBundle, build_graph
 from guoxia_ai.agent.guardrails import BUDGET_EXCEEDED_COPY, CHITCHAT_REFUSAL, NO_ANSWER_REFUSAL
+from guoxia_ai.agent.intent import IntentRouter
 from guoxia_ai.query.channel import ChannelOutcome
 
 
@@ -10,6 +11,9 @@ class _Router:
     def __init__(self, intent: str):
         self.intent = intent
         self.calls = 0
+
+    def glossary_intent(self, message: str) -> dict | None:
+        return None
 
     def route(self, message: str) -> dict:
         self.calls += 1
@@ -176,3 +180,60 @@ async def test_params_inherit_across_turns_via_checkpointer(tmp_path):
         assert len(second["messages"]) == 4  # 两轮 human+ai
         assert extractor.last_seen[-1] == {"building": "二区一巷二栋"}  # 上一轮结构化参数被继承
         assert second["params"]["building"] == "二区一巷二栋"
+
+
+async def test_anaphora_followup_inherits_previous_structured_intent(tmp_path):
+    """多轮追问（"别的"）沿袭上一轮 property_query，路由模型不被调用。"""
+    router = _Router("property_query")
+    bundle = GraphBundle(
+        router=router,
+        extractor=_Extractor(),
+        executor=_Executor(),
+        session_store=None,
+    )
+    saver_cm = AsyncSqliteSaver.from_conn_string(str(tmp_path / "c.db"))
+    saver = await saver_cm.__aenter__()
+    bundle.graph = build_graph(checkpointer=saver)
+    config = {"configurable": {"bundle": bundle, "thread_id": "ana"}}
+    await bundle.graph.ainvoke({"messages": [("user", "找两室一厅")]}, config=config)
+    result = await bundle.graph.ainvoke({"messages": [("user", "再帮我看看别的楼栋的房子")]}, config=config)
+    assert result["intent"] == "property_query"
+    assert router.calls == 1
+    await saver_cm.__aexit__(None, None, None)
+
+
+async def test_plain_message_still_uses_router():
+    router = _Router("building_query")
+    bundle = GraphBundle(router=router, extractor=_Extractor(), executor=_Executor())
+    bundle.graph = build_graph()
+    result = await _invoke(bundle, "有哪些楼栋")
+    assert result["intent"] == "building_query"
+    assert router.calls == 1
+
+
+class _GlossaryRouter(_Router):
+    """词表走真实硬分类，模型路由仍为 fake。"""
+
+    def glossary_intent(self, message: str) -> dict | None:
+        return IntentRouter.glossary_intent(message)
+
+
+async def test_glossary_beats_anaphora_inheritance(tmp_path):
+    """上一轮楼栋查询 + 本轮含户型词的指代追问，须词表优先落房源查询。"""
+    router = _GlossaryRouter("building_query")
+    bundle = GraphBundle(
+        router=router,
+        extractor=_Extractor(),
+        executor=_Executor(),
+        session_store=None,
+    )
+    saver_cm = AsyncSqliteSaver.from_conn_string(str(tmp_path / "c.db"))
+    saver = await saver_cm.__aenter__()
+    bundle.graph = build_graph(checkpointer=saver)
+    config = {"configurable": {"bundle": bundle, "thread_id": "prec"}}
+    first = await bundle.graph.ainvoke({"messages": [("user", "有哪些楼栋")]}, config=config)
+    assert first["intent"] == "building_query"
+    result = await bundle.graph.ainvoke({"messages": [("user", "那两室的呢")]}, config=config)
+    assert result["intent"] == "property_query"
+    assert router.calls == 1
+    await saver_cm.__aexit__(None, None, None)
