@@ -97,3 +97,28 @@ def test_glossary_faq_hit_wins_over_has_elevator():
     result = router.route("搬家要预约电梯吗")
     assert result["intent"] == "faq_query"
     assert result["glossary"] is True
+
+
+def test_location_question_routes_building_without_model():
+    router = IntentRouter(model=_NeverCalledModel())
+    result = router.route("云杉苑在哪")
+    assert result == {
+        "intent": "building_query",
+        "confidence": 1.0,
+        "fallback": False,
+        "location": True,
+    }
+
+
+def test_location_question_address_form_routes_building_without_model():
+    router = IntentRouter(model=_NeverCalledModel())
+    result = router.route("楼栋地址在哪")
+    assert result["intent"] == "building_query"
+    assert result["location"] is True
+
+
+def test_location_faq_word_still_wins_over_location_heuristic():
+    router = IntentRouter(model=_NeverCalledModel())
+    result = router.route("签约地址在哪")
+    assert result["intent"] == "faq_query"
+    assert result["glossary"] is True

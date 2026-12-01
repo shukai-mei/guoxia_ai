@@ -28,6 +28,19 @@ class _Executor:
                  "rent": 2800, "building_name": "二区一巷二栋"}]
 
 
+class _Planner:
+    def invoke(self, messages):
+        return type("Resp", (), {
+            "content": "",
+            "tool_calls": [{"name": "query_db", "args": {"query": ""}}],
+        })()
+
+
+class _Synthesizer:
+    def invoke(self, messages):
+        return type("Resp", (), {"content": "已为您找到房源。"})()
+
+
 def _make_app(tmp_path):
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -35,6 +48,8 @@ def _make_app(tmp_path):
             bundle = GraphBundle(
                 router=_Router(),
                 extractor=_Extractor(),
+                planner=_Planner(),
+                synthesizer=_Synthesizer(),
                 executor=_Executor(),
                 session_store=SessionStore(tmp_path / "app.db"),
             )

@@ -31,7 +31,7 @@
 
 参照 guoxia_center 线上/线下拆分模式：
 
-- `deploy-ai.sh`（线上）：远端执行，构建产物不夹带凭证；凭证由服务器 `EnvironmentFile` 与 `t_app_config`（PRD 行）提供。首次执行前先跑 `scripts/download-embedding-model.sh` 下载本地嵌入模型（约 90MB，不入库）。
+- `deploy-ai.sh`（线上）：远端执行，构建产物不夹带凭证；凭证由服务器 `EnvironmentFile` 与 `t_app_config`（PRD 行）提供。首次执行前先跑 `scripts/download-embedding-model.sh`（嵌入模型，约 90MB，不入库；重排走 LLM 无模型文件）；`config/agent.yaml` 随仓库分发（缺失时服务按默认值运行并告警）。
 - `deploy-ai-daily.sh`（线下）：本机 DAILY 联调自动化，对应 `docs/local-dev.md` 第 2 步。
 
 ## 生产环境变量清单
@@ -43,6 +43,12 @@
 | `DEEPSEEK_API_KEY` | deepseek 提供方凭证（`LLM_PROVIDER=deepseek` 时为主模型凭证） | DeepSeek 控制台 |
 | `DASHSCOPE_API_KEY` | qwen 提供方凭证（仅 `LLM_PROVIDER=qwen` 时使用；嵌入已本地化，不再走百炼） | DashScope 控制台 |
 | `EMBEDDING_MODEL_DIR` | 本地嵌入模型目录（bge-small-zh-v1.5 的 model.onnx + tokenizer.json） | 默认 `<部署目录>/models/bge-small-zh-v1.5` |
+| `AGENT_CONFIG_FILE` | 调优参数配置文件路径 | 默认 `<部署目录>/config/agent.yaml` |
+| `AGENT_MAX_ROUNDS` | planner 循环最大轮数 | 默认 3（`config/agent.yaml` 同键可调） |
+| `RETRIEVAL_K` | 检索召回候选数 | 默认 8 |
+| `RERANK_TOP_N` | 重排后进入 LLM 提示词的条数（重排为 LLM 一次调用，无本地模型） | 默认 3 |
+| `SYNTHESIZE_TEMPERATURE` | 答案合成温度 | 默认 0.3 |
+| `PLANNER_TEMPERATURE` | planner 温度 | 默认 0.2 |
 | `MYSQL_READONLY_DSN` | RDS 只读账号（SELECT 白名单五张表） | `mysql://ai_ro:…@…/lease_center` |
 | `CENTER_BASE_URL` | guoxia_center 地址 | 生产域名或内网地址 |
 | `CENTER_INTERNAL_TOKEN` | 与 guoxia_center 内部接口约定的静态 token | `t_system_config` 同值 |

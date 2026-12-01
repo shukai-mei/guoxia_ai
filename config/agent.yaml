@@ -1,0 +1,25 @@
+# 调优参数集中配置（上线值；修改后重启生效）
+# 优先级：环境变量 > 本文件 > 代码默认值。缺失/非法/越界自动回退默认值并告警。
+# 对应环境变量：AGENT_MAX_ROUNDS / RETRIEVAL_K / KB_MIN_SIMILARITY /
+#               RERANK_TOP_N / SYNTHESIZE_TEMPERATURE / PLANNER_TEMPERATURE
+
+agent:
+  # planner 循环最大轮数（每轮 = 一次 planner LLM 调用；上线先定 3）
+  max_rounds: 3
+
+retrieval:
+  # 检索召回候选数（先粗召回再经 rerank 精简）
+  k: 8
+  # 相似度粗滤阈值（低于该值的候选不进入 rerank）
+  min_similarity: 0.5
+
+rerank:
+  # rerank 后进入 LLM 提示词的保留条数
+  # 重排由当前提供方主模型（生产 LLM_PROVIDER=deepseek 即 DeepSeek）一次调用完成
+  top_n: 3
+
+llm:
+  # 合成（对外输出）角色温度
+  synthesize_temperature: 0.3
+  # planner（循环决策）角色温度
+  planner_temperature: 0.2

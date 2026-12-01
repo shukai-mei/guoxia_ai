@@ -65,3 +65,48 @@ def test_delete_keys_propagates(store):
     store.delete_keys(["faq:1"])
     items = store.retrieve("水电费怎么算？", k=2)
     assert all(i["metadata"]["type"] == "doc" for i in items)
+
+
+class _FakeReranker:
+    def __init__(self, scores=None, exc=None):
+        self.scores = scores
+        self.exc = exc
+        self.calls = 0
+
+    def rerank(self, query, candidates):
+        self.calls += 1
+        if self.exc:
+            raise self.exc
+        return self.scores or [1.0] * len(candidates)
+
+
+def test_rerank_reorders_and_trims_to_top_n(store):
+    _seed(store)
+    store.reranker = _FakeReranker(scores=[0.2, 0.9])  # faq 低、doc 高
+    store.top_n = 1
+    items = store.retrieve("水电费怎么算", k=2)
+    assert len(items) == 1
+    assert items[0]["metadata"]["type"] == "doc"
+    assert items[0]["rerank_score"] == 0.9
+    assert items[0]["source"] == "《水电费结算说明》· 计费方式"
+
+
+def test_rerank_failure_falls_back_to_similarity(store, caplog):
+    _seed(store)
+    store.reranker = _FakeReranker(exc=RuntimeError("模拟失败"))
+    items = store.retrieve("水电费怎么算", k=2)
+    assert items
+    assert items[0]["metadata"]["type"] == "faq"  # 相似度序
+    assert "rerank_score" not in items[0]
+    assert any("重排失败" in r.message for r in caplog.records)
+
+
+def test_rerank_keeps_source_and_faq_answer_metadata(store):
+    _seed(store)
+    store.reranker = _FakeReranker(scores=[0.9, 0.8])
+    items = store.retrieve("水电费怎么算", k=2)
+    assert len(items) == 2
+    faq_item = next(i for i in items if i["metadata"]["type"] == "faq")
+    assert faq_item["metadata"]["answer"] == "按用量计算。"
+    assert faq_item["source"] == "参考常见问题"
+    assert all("rerank_score" in i for i in items)

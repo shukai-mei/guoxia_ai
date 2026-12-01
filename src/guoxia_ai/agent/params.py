@@ -27,10 +27,16 @@ EXTRACT_SYSTEM_PROMPT = """你是轻亭看房智能管家的房源查询参数�
  "self_open_only": 是否只要支持自助看房 true/false/null, "has_elevator": 有无电梯 true/false/null,
  "reset": 用户是否要求全部重新开始 true/false, "reset_keys": 用户要求清空的条件名列表}
 
-上一轮条件供指代消解："那/换成/还是"等指代时继承未提及条件；"重新找"reset=true；
-"换个楼栋/换栋楼"把building放进reset_keys。只输出 JSON，不要解释。"""
+上一轮条件供指代消解："那/换成/还是"等指代时继承未提及条件；
+"换个楼栋/换栋楼"把building放进reset_keys；
+"重新推荐/重新找"这类不带任何新条件的请求保持reset=false沿用上一轮条件，
+reset=true仅当用户明确要求全部推倒重来（如"重新开始/全部重来/不看之前的条件"）且给出了新条件。只输出 JSON，不要解释。"""
 
 _GLOSSARY_KIND_TO_KEY = {"layout": "layout", "self_open": "self_open_only", "has_elevator": "has_elevator"}
+_CONDITION_KEYS = ("building", "layout", "rent_min", "rent_max", "self_open_only", "has_elevator")
+_BUDGET_RE = re.compile(
+    r"(?P<num>\d+(?:\.\d+)?)\s*(?:元|块|块钱)?\s*(?P<dir>以下|以内|之内|以上|起)"
+)
 
 
 class ParamExtractor:
@@ -46,7 +52,27 @@ class ParamExtractor:
         extracted["reset"] = bool(parsed.get("reset"))
         extracted["reset_keys"] = list(parsed.get("reset_keys") or [])
         self._apply_glossary(message, extracted)
+        self._apply_budget_rule(message, extracted)
+        # 确定性守卫：reset=true 但无任何新条件 → 视为"重新推荐"，保留上轮参数
+        if extracted["reset"] and not any(
+            extracted.get(k) is not None for k in _CONDITION_KEYS
+        ):
+            extracted["reset"] = False
         return extracted
+
+    @staticmethod
+    def _apply_budget_rule(message: str, extracted: dict) -> None:
+        """预算口语硬规则：「数字+以下/以内/之内」→ rent_max，「数字+以上/起」→ rent_min。
+
+        LLM 对「500 以下的房子」偶发漏抽 rent_max，导致模板空结果放宽链路失效；
+        金额句式机械归一，保证预算语义确定性（时间/距离类「30分钟以内」不受影响）。
+        """
+        for match in _BUDGET_RE.finditer(message):
+            value = float(match.group("num"))
+            if match.group("dir") in ("以下", "以内", "之内"):
+                extracted["rent_max"] = value
+            else:
+                extracted["rent_min"] = value
 
     def _apply_glossary(self, message: str, extracted: dict) -> None:
         # normalize 已按别名长度降序返回；每类只取首个（最长）命中，

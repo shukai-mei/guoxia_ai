@@ -186,3 +186,58 @@ class MockExecutor:
 class MockStore:
     def retrieve(self, query: str, k: int = 4) -> list[dict]:
         return []
+
+
+class MockPlanner:
+    """脚本化 planner：首轮按路由意图选工具，其后按工具结果反馈决定重试/换工具/结束。
+
+    查询成功（"共 N 条"）即结束；查询失败换检索；检索失败不再重试（结束循环）。
+    """
+
+    def __init__(self, router: MockRouter | None = None):
+        self._router = router or MockRouter()
+
+    def invoke(self, messages):
+        tool_results = [m for m in messages if getattr(m, "type", "") == "tool"]
+        if tool_results:
+            last = tool_results[-1].content
+            if last.startswith("共 ") or last.startswith("1. 【"):
+                calls = []
+            elif "知识库" in last:
+                calls = []
+            else:
+                calls = [{"name": "retrieve_kb", "args": {"query": ""}}]
+        else:
+            question = next(
+                m.content for m in reversed(messages) if getattr(m, "type", "") == "human"
+            )
+            if self._router.route(question)["intent"] in (
+                "faq_query",
+                "appointment_query",
+            ):
+                calls = [{"name": "retrieve_kb", "args": {"query": question}}]
+            else:
+                calls = [{"name": "query_db", "args": {"query": question}}]
+        return type("Resp", (), {"content": "", "tool_calls": calls})()
+
+
+_ROWS_COUNT_RE = re.compile(r"共 (\d+) 条")
+
+
+class MockSynthesizer:
+    """确定性合成：有查询证据则按旧文案格式回显行内容（含 needle），无证据拒答。"""
+
+    def invoke(self, messages):
+        from guoxia_ai.agent.guardrails import NO_ANSWER_REFUSAL
+
+        content = messages[-1].content
+        match = _ROWS_COUNT_RE.search(content)
+        if not match:
+            return type("Resp", (), {"content": NO_ANSWER_REFUSAL})()
+        count = int(match.group(1))
+        section = re.search(r"\[房源/楼栋查询结果\]\n(.*)", content, re.S)
+        lines = section.group(1).splitlines() if section else []
+        lines = [ln for ln in lines if ln.strip() and not ln.startswith(("（仅展示", "（说明", "共 "))]
+        body = "；".join(ln.split(". ", 1)[-1] for ln in lines)
+        answer = f"为您找到 {count} 条结果：{body}"
+        return type("Resp", (), {"content": answer})()

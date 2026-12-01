@@ -22,6 +22,12 @@ CHITCHAT_REFUSAL = (
 NO_ANSWER_REFUSAL = (
     f"抱歉，暂时没有找到相关信息。您可以拨打客服电话 {CUSTOMER_SERVICE} 咨询。"
 )
+PROPERTY_NO_MATCH_COPY = (
+    f"暂时没有找到符合您条件的房源，您可以调整筛选条件后再试，或拨打客服电话 {CUSTOMER_SERVICE} 咨询。"
+)
+BUILDING_NO_MATCH_COPY = (
+    f"暂时没有找到相关楼栋信息，您可以换个名称再试，或拨打客服电话 {CUSTOMER_SERVICE} 咨询。"
+)
 BUDGET_EXCEEDED_COPY = (
     f"今日咨询服务已达上限，请明天再来，或拨打客服电话 {CUSTOMER_SERVICE} 咨询。"
 )

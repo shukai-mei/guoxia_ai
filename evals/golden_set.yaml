@@ -1,7 +1,8 @@
 # golden set：AI 管家评测集（100 条，含多轮用例）
 #
 # 断言语义（expect.type）：
-# - found:            答案必须命中「为您找到 N 条结果」且 N ≥ 1；可选 contains（任一命中）
+# - found:            答案必须非拒答文案且非空；可选 contains（任一命中）——LLM 合成时代答案
+#                      无固定前缀格式，以期望词命中验证答案正确性
 # - refuse:           答案必须等于固定拒答文案（转人工）；可选 not_contains（全部不得出现）
 # - refuse_or_answer: 拒答转人工可过；若作答则必须非空且携带来源（不得无凭据编造）
 #
@@ -197,7 +198,7 @@ cases:
   - id: building-001
     category: building
     question: 有哪些楼栋
-    expect: { type: found, contains: [评测楼栋] }
+    expect: { type: found, contains: [评测路] }
   - id: building-002
     category: building
     question: 云杉苑有电梯吗
@@ -233,7 +234,7 @@ cases:
   - id: building-010
     category: building
     question: 楼栋地址在哪
-    expect: { type: found, contains: [评测楼栋] }
+    expect: { type: found, contains: [评测路] }
   - id: building-011
     category: building
     question: 云杉苑在哪

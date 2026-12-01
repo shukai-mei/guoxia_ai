@@ -1,5 +1,6 @@
 from typing import Annotated, TypedDict
 
+from langchain_core.runnables import RunnableConfig
 from langgraph.graph.message import add_messages
 
 
@@ -18,3 +19,12 @@ class ChatState(TypedDict, total=False):
     answer: str
     sources: list
     memory_summary: str
+    loop_rounds: int
+    tool_errors: list
+    budget_relaxed: bool
+
+
+def bundle_of(config: RunnableConfig | None):
+    if not config:
+        return None
+    return config.get("configurable", {}).get("bundle")

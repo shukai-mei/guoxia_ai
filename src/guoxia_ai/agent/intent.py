@@ -46,9 +46,23 @@ class IntentRouter:
             return {"intent": "property_query", "confidence": 1.0, "fallback": False, "glossary": True}
         return None
 
+    @staticmethod
+    def location_intent(message: str) -> dict | None:
+        """位置问句硬分类：「<短名词>在哪/哪里/什么位置」属楼栋地址查询（房源地址由楼栋承载）。"""
+        if re.fullmatch(
+            r"[\u4e00-\u9fa5A-Za-z0-9·]{1,12}在(?:哪个位置|哪|哪里|哪儿|什么地方|什么位置)(?:里)?",
+            message.strip(),
+        ):
+            return {"intent": "building_query", "confidence": 1.0, "fallback": False, "location": True}
+        return None
+
     def route(self, message: str) -> dict:
         # 词表命中为硬约束：FAQ 词与户型词机械定意图，不走模型，省一次调用且分类稳定
         hit = self.glossary_intent(message)
+        if hit is not None:
+            return hit
+        # 位置问句机械定楼栋查询：地址信息只在楼栋表，路由错到房源查询会因证据无地址而拒答
+        hit = self.location_intent(message)
         if hit is not None:
             return hit
         raw = self._ask(message)

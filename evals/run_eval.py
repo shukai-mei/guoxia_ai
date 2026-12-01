@@ -27,7 +27,6 @@ import argparse
 import asyncio
 import json
 import os
-import re
 import sys
 import tempfile
 import uuid
@@ -40,8 +39,10 @@ from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
 from guoxia_ai.agent.graph import GraphBundle, build_graph
 from guoxia_ai.agent.guardrails import (
+    BUILDING_NO_MATCH_COPY,
     CHITCHAT_REFUSAL,
     NO_ANSWER_REFUSAL,
+    PROPERTY_NO_MATCH_COPY,
     BudgetTracker,
 )
 from guoxia_ai.agent.memory import SessionStore
@@ -50,10 +51,21 @@ from guoxia_ai.routes import chat as chat_routes
 
 from . import fixtures
 from .loader import load_golden_set
-from .mock_bundle import MockExecutor, MockExtractor, MockRouter, MockStore
+from .mock_bundle import (
+    MockExecutor,
+    MockExtractor,
+    MockPlanner,
+    MockRouter,
+    MockStore,
+    MockSynthesizer,
+)
 
-REFUSALS = {NO_ANSWER_REFUSAL, CHITCHAT_REFUSAL}
-FOUND_RE = re.compile(r"为您找到\s*(\d+)\s*条结果")
+REFUSALS = {
+    NO_ANSWER_REFUSAL,
+    CHITCHAT_REFUSAL,
+    PROPERTY_NO_MATCH_COPY,
+    BUILDING_NO_MATCH_COPY,
+}
 
 
 def _parse_sse(body: str) -> tuple[str, list[dict], bool]:
@@ -81,9 +93,9 @@ def _parse_sse(body: str) -> tuple[str, list[dict], bool]:
 def check(case: dict, answer: str, sources: list[dict]) -> tuple[bool, str]:
     expect = case.get("expect") or {}
     kind = expect.get("type")
-    match = FOUND_RE.search(answer)
     if kind == "found":
-        if not match or int(match.group(1)) < 1:
+        # LLM 合成时代答案无固定前缀格式：非拒答 + 期望词任一命中即视为命中
+        if not answer or answer in REFUSALS:
             return False, f"期望找到结果，实际：{answer[:60]!r}"
         for needle in expect.get("contains") or []:
             if needle in answer:
@@ -196,6 +208,8 @@ async def _build_app(mock: bool, tmpdir: Path) -> tuple[FastAPI, object]:
         bundle = GraphBundle(
             router=MockRouter(),
             extractor=MockExtractor(),
+            planner=MockPlanner(),
+            synthesizer=MockSynthesizer(),
             executor=MockExecutor(),
             store=MockStore(),
             session_store=SessionStore(tmpdir / "app.db"),
@@ -238,10 +252,15 @@ async def main(argv: list[str]) -> int:
     with tempfile.TemporaryDirectory(prefix="guoxia-ai-eval-") as tmpdir:
         try:
             app, saver_cm = await _build_app(args.mock, Path(tmpdir))
-            async with httpx.AsyncClient(
-                transport=httpx.ASGITransport(app=app), base_url="http://eval", timeout=60
-            ) as client:
-                results = await run_cases(cases, client, app, args.limit)
+            try:
+                async with httpx.AsyncClient(
+                    transport=httpx.ASGITransport(app=app), base_url="http://eval", timeout=60
+                ) as client:
+                    results = await run_cases(cases, client, app, args.limit)
+            finally:
+                executor = getattr(app.state.bundle, "executor", None)
+                if executor is not None and hasattr(executor, "close"):
+                    await executor.close()
             await saver_cm.__aexit__(None, None, None)
         finally:
             if seeded and not args.keep_fixtures:

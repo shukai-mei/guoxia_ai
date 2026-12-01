@@ -9,10 +9,13 @@ from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from .agent.graph import GraphBundle, build_graph
 from .agent.guardrails import BudgetTracker
 from .agent.intent import IntentRouter
+from .agent.loop import build_planner
 from .agent.memory import MemoryManager, SessionStore
 from .agent.params import ParamExtractor
+from .agent.synthesize import build_synthesizer
 from .config import settings
 from .kb.embedding import EmbeddingClient
+from .kb.rerank import LLMReranker
 from .kb.source import KnowledgeSource
 from .kb.store import KnowledgeStore
 from .kb.sync import SyncService
@@ -47,6 +50,8 @@ async def _build_bundle(data_dir: Path) -> tuple[GraphBundle, object]:
     bundle = GraphBundle(
         router=IntentRouter(),
         extractor=ParamExtractor(),
+        planner=build_planner(),
+        synthesizer=build_synthesizer(),
         memory=MemoryManager(
             build_llm(settings, role="router"),
             token_budget=settings.history_token_budget,
@@ -70,6 +75,7 @@ async def _build_bundle(data_dir: Path) -> tuple[GraphBundle, object]:
             data_dir / "chroma",
             embed_fn=EmbeddingClient().embed_texts,
             min_similarity=settings.kb_min_similarity,
+            reranker=LLMReranker(build_llm(settings, role="rerank")),
         )
     saver_cm = AsyncSqliteSaver.from_conn_string(str(data_dir / "checkpoints.db"))
     saver = await saver_cm.__aenter__()

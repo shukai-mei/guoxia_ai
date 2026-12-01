@@ -39,6 +39,8 @@ uv run uvicorn guoxia_ai.main:app --port 8000 --reload
 ```
 
 - 可选开关：`FREE_SQL_ENABLED=true`（默认关）、`SEMANTIC_CACHE_ENABLED=true`（默认关）、`DAILY_COST_CAP`（默认 0 不限额）。全部环境变量见 `src/guoxia_ai/config.py`。
+- 调优参数集中配置在 `config/agent.yaml`（loop 轮数、检索召回数、重排保留数、温度等），优先级 环境变量 > 配置文件 > 默认值，修改后重启生效，文件缺失/非法自动回退默认并告警；对应环境变量见文件内注释。
+- 检索重排由当前提供方主模型一次 LLM 调用完成（生产 `LLM_PROVIDER=deepseek` 即 DeepSeek，无需本地模型）；重排失败自动回退相似度排序并告警，问答不中断。
 - 数据目录默认 `./data`（chroma/checkpoints.db/app.db），可用 `DATA_DIR` 覆盖；清空目录即重置知识库与会话。
 - 知识库同步启动即后台执行，guoxia_center 未就绪或 token 缺失时仅告警重试，不阻塞服务。嵌入为本地 ONNX 模型（bge-small-zh-v1.5），与对话模型提供方无关；模型文件缺失时报错提示先跑下载脚本。
 - 验证：
@@ -66,6 +68,7 @@ npm run dev
 
 - **聊天返回「服务暂不可用」**：`LLM_PROVIDER` 对应的模型 key 未设置/失效——deepseek 提供方只认 `DEEPSEEK_API_KEY`，qwen 提供方只认 `DASHSCOPE_API_KEY`。key 为空时模型调用直接抛错，路由层捕获后统一返回 error 事件。
 - **知识库报「嵌入模型文件缺失」**：未下载本地模型，执行 `./scripts/download-embedding-model.sh`（可用 `EMBEDDING_MODEL_DIR` 指定其他目录）。
+- **日志出现「agent 配置文件不存在/解析失败」**：`config/agent.yaml` 缺失或损坏，服务按默认值运行；确认部署包包含该文件，或检查 `AGENT_CONFIG_FILE` 指向。
 - **端口 8000 已被占**：改 `--port`，并把 `VITE_AI_PROXY_TARGET` 指过去。
 - **测试库连不上**：旧 `rwlb` 域名已失效，必须用 `rm-bp1wsnoz8829b3h760o.mysql.rds.aliyuncs.com`。
 - **改了 glossary.yaml 不生效**：加 `--reload` 才热载；生产不带 reload。

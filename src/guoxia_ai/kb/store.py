@@ -1,14 +1,21 @@
-"""Chroma 持久化向量存储与检索：type 过滤、相似度阈值兜底、来源标注。
+"""Chroma 持久化向量存储与检索：type 过滤、相似度阈值兜底、LLM 重排、来源标注。
 
 向量索引是内容源的缓存，可整体删除后经全量同步重建。
+检索管道：召回 k 候选 → min_similarity 粗滤 → LLM rerank 排序取 top_n；
+重排器不可用或调用失败时按原始相似度排序兜底并告警。
 """
 
+import logging
 from pathlib import Path
 from typing import Callable
 
 import chromadb
 from chromadb.api.types import EmbeddingFunction
 from chromadb.config import Settings as ChromaSettings
+
+from ..config import settings
+
+logger = logging.getLogger(__name__)
 
 COLLECTION_NAME = "kb_index"
 
@@ -19,6 +26,8 @@ class KnowledgeStore:
         persist_dir: str | Path,
         embed_fn: Callable[[list[str]], list[list[float]]],
         min_similarity: float = 0.5,
+        reranker: object | None = None,
+        top_n: int | None = None,
     ):
         self._client = chromadb.PersistentClient(
             path=str(persist_dir),
@@ -26,6 +35,8 @@ class KnowledgeStore:
         )
         self._embed_fn = embed_fn
         self.min_similarity = min_similarity
+        self.reranker = reranker
+        self.top_n = top_n or settings.rerank_top_n
         self._collection = self._client.get_or_create_collection(
             COLLECTION_NAME,
             embedding_function=_EmbeddingAdapter(embed_fn),
@@ -51,12 +62,12 @@ class KnowledgeStore:
         )
 
     def retrieve(
-        self, query: str, k: int = 4, type_filter: str | None = None
+        self, query: str, k: int | None = None, type_filter: str | None = None
     ) -> list[dict]:
         where = {"type": type_filter} if type_filter else None
         result = self._collection.query(
             query_texts=[query],
-            n_results=k,
+            n_results=k or settings.retrieval_k,
             where=where,
             include=["documents", "metadatas", "distances"],
         )
@@ -75,6 +86,19 @@ class KnowledgeStore:
                     "source": _source_label(metadata),
                 }
             )
+        items = self._rerank(query, items)
+        return items[: self.top_n]
+
+    def _rerank(self, query: str, items: list[dict]) -> list[dict]:
+        if self.reranker is None or len(items) <= 1:
+            return items
+        try:
+            scores = self.reranker.rerank(query, [item["text"] for item in items])
+            for item, score in zip(items, scores):
+                item["rerank_score"] = score
+            items.sort(key=lambda item: item["rerank_score"], reverse=True)
+        except Exception as exc:
+            logger.warning("重排失败，按原始相似度排序兜底: %s", exc)
         return items
 
 
