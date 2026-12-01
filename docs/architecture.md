@@ -1,0 +1,367 @@
+# guoxia-ai 详细设计文档
+
+> 版本：基于 feature/ai-chat-agent @ d617aa1（2026-12-01，OpenSpec change add-ai-chat-agent 28/28 完成）
+> 范围：本文档描述当前代码实现，非规划稿。
+
+## 1. 概述
+
+guoxia-ai 是「轻亭看房」的 AI 智能管家：对租客的看房/租房问题做**结构化查询优先、知识检索兜底、拒答转人工**的三通道答疑。完全自研编排（除 LLM 调用外无云托管组件）。
+
+技术栈：
+
+| 层 | 选型 |
+|---|---|
+| 语言/工程 | Python 3.12 + uv（pyproject.toml） |
+| Web | FastAPI + uvicorn，SSE 流式 |
+| 编排 | LangGraph（StateGraph + SQLite checkpointer 持久化） |
+| LLM | OpenAI 兼容 API 直连：qwen（DashScope）/ deepseek 经 `LLM_PROVIDER` 切换 |
+| 嵌入 | 本地 ONNX bge-small-zh-v1.5（512 维，CPU 推理，模型文件脚本下载不入库） |
+| 向量库 | 进程内 Chroma（PersistentClient，cosine 空间） |
+| 结构化数据 | RDS MySQL 只读账号（aiomysql 连接池 + 语句超时 kill） |
+| 语料源 | guoxia_center 内部 REST（静态 token，含 FAQ/须知/政策文档） |
+| 本地存储 | SQLite：checkpoints.db（会话）、app.db（预算/查询日志/语义缓存/会话元数据） |
+
+## 2. 目录结构
+
+```
+src/guoxia_ai/
+├── main.py              # FastAPI 装配：GraphBundle、调度器、生命周期
+├── config.py            # 环境变量集中读取（Settings dataclass）
+├── llm/models.py        # LLM 工厂（qwen/deepseek）+ ChatModelRouter
+├── agent/               # LangGraph 图与多轮记忆
+│   ├── graph.py         # 8 节点主图：护栏→路由→抽取→模板→自由SQL→检索→回答/拒答
+│   ├── state.py         # ChatState 定义与归并函数
+│   ├── intent.py        # 意图路由（枚举五类 + 词表硬分类 + 阈值兜底）
+│   ├── params.py        # 参数抽取 + last_params 继承/覆盖/重置合并
+│   ├── guardrails.py    # 日预算/单轮 token 上限/手机号脱敏/固定拒答文案
+│   └── memory.py        # SessionStore（会话元数据+语义缓存）+ MemoryManager（摘要压缩）
+├── query/
+│   ├── templates.py     # 参数化查询模板（房源/楼栋）+ 空结果放宽
+│   ├── executor.py      # 只读执行器（连接池、2s 超时断连 kill）
+│   ├── channel.py       # 自由 SQL 通道（生成→校验→自纠→执行）
+│   ├── sqlgen.py        # 自由 SQL 生成（schema+规则+few-shot 注入）
+│   ├── sqlguard.py      # 校验墙（sqlglot + 白名单 + 注入正则）
+│   └── sqllog.py        # 查询日志 + 模板晋升标记 + 动态 few-shot 供给
+├── kb/
+│   ├── embedding.py     # 本地 ONNX 嵌入（CLS 池化 + L2 归一 + 哈希缓存）
+│   ├── chunking.py      # 三类语料切块（FAQ 只嵌问题等）
+│   ├── source.py        # 中心侧内部接口客户端
+│   ├── store.py         # Chroma 存储与检索（阈值兜底 + 来源标注）
+│   ├── sync.py          # 行级水位同步（幂等 upsert + 删除传播 + 告警）
+│   └── triggers.py      # 触发编排（启动/周期 5min/webhook）
+├── glossary/
+│   ├── loader.py        # 词表加载 + mtime 热更新
+│   └── glossary.yaml    # entities/synonyms/query_rules/few_shots/sql_few_shots
+├── routes/
+│   ├── chat.py          # POST /api/ai/chat（SSE + 语义缓存命中短路）
+│   ├── sessions.py      # GET/DELETE /api/ai/chat/{session_id}
+│   └── kb.py            # POST /api/internal/kb/sync（webhook）
+evals/                   # 评测体系（golden_set.yaml 100 条 + run_eval.py + mock_bundle.py）
+scripts/download-embedding-model.sh   # 嵌入模型下载（hf-mirror 优先 + sha256 校验）
+docs/                    # local-dev.md / deploy/README.md / 本文档
+openspec/                # OpenSpec 变更管理（change add-ai-chat-agent）
+```
+
+## 3. 整体流程图
+
+### 3.1 一次对话请求全链路
+
+> 图例：🟡 = 调用 LLM 的节点（黄色高亮）；route 仅在词表与指代继承都未命中时调用。
+
+```mermaid
+flowchart TD
+    A[POST /api/ai/chat<br/>message + session_id?] --> B{语义缓存开启<br/>且非指代提问<br/>且缓存命中?}
+    B -- 是 --> C[SSE 直接返回缓存答案<br/>cache: true<br/>零 LLM 调用]
+    B -- 否 --> D[guard_input<br/>日预算 / 单轮 token 上限]
+    D -- 超限 --> R1[refuse 固定文案]
+    D -- 通过 --> E[route 意图路由<br/>词表 &gt; 指代继承 &gt; LLM<br/>🟡 仅前两者未命中时]
+    E -- chitchat --> R1
+    E -- 房/楼查询 --> F[extract_params<br/>参数抽取 + 词表硬约束<br/>与 last_params 合并<br/>🟡 必调 LLM]
+    E -- faq/appointment/兜底 --> K[retrieve 知识检索<br/>本地 ONNX 嵌入，无 LLM]
+    F --> G[template_query<br/>参数化模板查询<br/>空结果放宽一次预算<br/>只走 DB，无 LLM]
+    G -- 有结果 --> H[answer<br/>确定性格式化<br/>无 LLM]
+    G -- 无结果 --> I{free_sql 通道启用?}
+    I -- 否/降级 --> K
+    I -- 是 --> J[free_sql_query<br/>生成→校验墙→自纠一次→执行<br/>🟡 生成 1 次 + 自纠至多 1 次]
+    J -- 有结果 --> H
+    J -- 无结果 --> K
+    K -- 命中文档 --> H
+    K -- 无文档 --> R1
+    H --> L[SSE 流式输出<br/>meta/status/token/done]
+    L --> M[落库：查询日志 / 预算消耗 /<br/>语义缓存写入（非指代问题）]
+    R1 --> N[SSE 输出拒答文案<br/>含客服电话]
+
+    classDef llm fill:#fff3cd,stroke:#f0ad4e,stroke-width:2px;
+    class E,F,J llm;
+```
+
+**单轮 LLM 调用分布**（按最坏路径累计）：
+
+| 路径 | LLM 调用次数 | 说明 |
+|---|---|---|
+| 语义缓存命中 | 0 | 直返缓存，不构图 |
+| 闲聊 / 越界 / 预算超限 | 0～1 | guard 超限为 0；闲聊经 route 可能 1 次（词表未命中时） |
+| FAQ 类 → 知识检索 | 0～1 | route 词表命中 faq 词为 0；否则路由 1 次 |
+| 房源/楼栋查询（模板命中） | 1～2 | extract 必调 1 次；route 视词表/指代 0～1 次 |
+| 模板空结果 → 自由 SQL | 3～4 | route 0～1 + extract 1 + 生成 1 + 自纠 0～1（注入特征不自纠） |
+| 全部落空 → 拒答 | 同上一行 | 检索与回答层不再调用 LLM |
+
+### 3.2 知识库同步链路
+
+```mermaid
+flowchart LR
+    S1[应用启动<br/>后台异步不阻塞] --> T[SyncService.sync_once]
+    S2[周期任务 5 分钟<br/>APScheduler] --> T
+    S3[webhook<br/>POST /api/internal/kb/sync] --> T
+    T --> F[GET center /api/internal/ai/knowledge?since=水位<br/>X-Internal-Token]
+    F --> C[chunk_item 切块<br/>FAQ 只嵌问题 / 文档按 ## 章节]
+    C --> U[Chroma upsert 幂等写入]
+    F --> D[deleted_keys → 删除传播]
+    U --> W[水位推进到 max updated_at<br/>仅全部写入成功后]
+    D --> W
+    F -- 失败 --> A[指数退避 + 连续 15 分钟告警<br/>水位不动，重跑不丢不重]
+```
+
+## 4. 功能清单
+
+| 编号 | 功能 | 说明 | 入口/模块 |
+|---|---|---|---|
+| F1 | 流式对话 | SSE 事件协议 meta/status/token/done(error)/error，支持 session_id 续聊 | routes/chat.py |
+| F2 | 意图路由 | 五类意图：房源/楼栋/预约/FAQ/闲聊；词表硬分类 + 多轮指代继承 + LLM 兜底 | agent/intent.py + graph.py |
+| F3 | 房源查询 | 按楼栋/户型/租金区间/自助开门/电梯组合查询，前缀户型匹配 | query/templates.py |
+| F4 | 楼栋查询 | 楼栋信息（地址/电梯/自助开门/管家），最新优先排序 | query/templates.py |
+| F5 | 空结果放宽 | 房源无结果且含预算上限时放宽预算重查一次 | graph.py template_query_node |
+| F6 | 自由 SQL 查询 | LLM 生成 SQL，校验墙（白名单/注入拦截/LIMIT）+ 失败自纠一次，可开关 | query/channel.py + sqlgen.py + sqlguard.py |
+| F7 | 知识检索 | Chroma 向量检索（余弦相似度阈值兜底，来源标注），FAQ/须知/政策文档 | kb/store.py |
+| F8 | 拒答转人工 | 闲聊/无答案/预算超限/超长输入固定文案 + 客服电话 | agent/guardrails.py |
+| F9 | 多轮记忆 | 会话持久化（checkpointer）、参数继承合并、超窗摘要压缩 | agent/params.py + memory.py |
+| F10 | 语义缓存 | 独立完整提问命中缓存直返；含指代问题跳过；答案+来源缓存 | memory.py + routes/chat.py |
+| F11 | 日预算与单轮上限 | DAILY_COST_CAP / SINGLE_TURN_TOKEN_CAP，SQLite 按日累计 | agent/guardrails.py |
+| F12 | 手机号脱敏 | 进模型前与出答案后双向掩码（138****8000） | agent/guardrails.py |
+| F13 | 知识库同步 | 行级水位增量同步、幂等 upsert、删除传播、连续失败告警 | kb/sync.py |
+| F14 | 同步触发 | 启动后台 + 周期 5min + webhook 即时 | kb/triggers.py + routes/kb.py |
+| F15 | 本地嵌入 | ONNX bge-small-zh-v1.5 512 维，内容哈希缓存，模型缺失有明确提示 | kb/embedding.py |
+| F16 | 查询日志闭环 | 全量落库（问题/意图/路径/SQL/校验/执行/时延），自由 SQL 达标标记模板候选 | query/sqllog.py |
+| F17 | 会话生命周期 | 历史读取/删除接口、7 天无活动清理、30 轮上限提示 | routes/sessions.py + main.py |
+| F18 | 评测回归 | 100 条金标集、mock/真实模式、缓存回归、--min-pass-rate 退出码 | evals/run_eval.py |
+| F19 | 领域词表 | ontology-lite：表列白名单/口语归一/硬约束/few-shot，mtime 热更新 | glossary/ |
+
+## 5. 模块关键逻辑
+
+### 5.1 配置（config.py）
+
+`Settings` frozen dataclass 一次性读取环境变量（`load_settings`），模块级单例 `settings`。开关型走 `_as_bool`（1/true/yes/on），数值型 `_as_int/_as_float`。关键项见 §7。
+
+### 5.2 LLM 工厂（llm/models.py）
+
+- `build_llm(settings, role)`：`LLM_PROVIDER=deepseek` 时所有角色统一 `deepseek-chat`；qwen 下 router 角色用 `qwen-turbo`，其余 `qwen-plus`。
+- 直连 OpenAI 兼容端点（`ChatOpenAI`），超时 15s。
+- `ChatModelRouter`（主失败切备选）**已实现但未接入任何节点**，主模型失败当前直接进入 chat 路由的 error 事件——见 §8 遗留项。
+
+### 5.3 领域词表（glossary/）
+
+词表是 schema 事实源，三个消费方：意图路由（synonyms 硬分类）、参数抽取（口语归一）、自由 SQL（entities 白名单 + query_rules + few_shots 注入）。
+
+- **entities**：表→概念/描述/列清单（t_property/t_building/t_housekeeper），`column_whitelist()` 直接喂给校验墙。
+- **synonyms**：口语→规范条件。kind 有 layout（值两室/三室/…，前缀匹配）、self_open、has_elevator、faq（值如 水电费/租约/停车）。
+- **热更新**：按文件 mtime，内容变化后下次读取自动重载。
+- **normalize**：长别名优先（按长度降序），避免子串误命中；每类只取首个最长命中。
+
+### 5.4 意图路由（agent/intent.py + graph.route_node）
+
+优先级：**词表硬分类 > 多轮指代继承 > LLM 模型**。
+
+1. `IntentRouter.glossary_intent(message)`：命中 faq 词 → faq_query；命中户型词 → property_query；置信度 1.0，不花模型调用。
+2. 未命中且上一轮为结构化查询（property/building）且本轮含指代词（那/别的/换成/还是/再帮/其他/另外/同样）→ 沿袭上一轮意图（anaphora）。
+3. 否则 LLM 按 SYSTEM_PROMPT 输出 JSON {intent, confidence}；解析失败、意图名非法或置信度 < 阈值（默认 0.6）→ 落 faq_query 检索兜底（fallback=True）。
+
+五类意图后续路由：chitchat → 拒答；property/building → 参数抽取；其余 → 知识检索。
+
+### 5.5 参数抽取与合并（agent/params.py）
+
+- LLM 抽取 JSON：building/layout/rent_min/rent_max/self_open_only/has_elevator/reset/reset_keys；上一轮条件随提示词注入做指代消解。
+- **词表硬约束**：`_apply_glossary` 用词表命中机械覆盖 LLM 值（"不带电梯"长别名优先于"电梯"）。
+- **merge_params 三语义**：继承（未提及沿用 last_params）、覆盖（本轮非 null 值替换）、重置（reset=true 清空全部；reset_keys 如 ["building"] 清指定键，"换个楼栋"→清 building）。
+- 合并结果存 state.params，跨轮持久（checkpointer）。
+
+### 5.6 查询模板（query/templates.py）
+
+- `build_property_query(params)`：`p.status='AVAILABLE' AND p.rent_status='PENDING_RENT'` 固定过滤 + 楼栋名 `b.name LIKE %name%`（部分匹配）+ 户型 `p.layout LIKE '两室%'`（前缀）+ 租金区间 + `b.self_open_supported = 1`（自助）/ `= 0 OR IS NULL`（管家带看，兼容存量 NULL）+ `b.has_elevator = %s`；`ORDER BY p.rent ASC LIMIT 20`。
+- `build_building_query(params)`：LEFT JOIN t_housekeeper 带出管家名；`ORDER BY b.id DESC LIMIT 20`（最新优先）。
+- 全部参数化占位符，无字符串拼接注入面。
+- 放宽：`relaxable`（存在 rent_max 时）→ 重查一次去掉租金条件。
+
+### 5.7 查询执行器（query/executor.py）
+
+- aiomysql 连接池（maxsize 3，autocommit，utf8mb4），DSN 解析支持 URL 编码账号密码。
+- **语句超时 kill**：`asyncio.wait_for` 超时（默认 2s）后同步 `conn.close()` 断开 TCP 让 MySQL 终止执行中的查询，连接不回池，抛 `QueryTimeoutError`。
+- 只读账号是自由 SQL 的最终兜底防线。
+
+### 5.8 自由 SQL 通道（query/channel.py + sqlgen.py + sqlguard.py）
+
+**生成**：系统提示词 = 词表 entities 全量 schema + query_rules 硬规则 + 静态 `sql_few_shots` + 动态 few-shot（查询日志最近 2 条校验通过的 SQL）；只输出 JSON {sql, reasoning}；已知结构化参数（last_params）随用户消息注入。
+
+**校验墙**（`validate_sql`，逐规则）：
+1. 注入特征正则（INTO OUTFILE/LOAD_FILE/SLEEP/INFORMATION_SCHEMA/@@/PREPARE 等 17 条）——命中**直接拒，不自纠**；
+2. sqlglot 解析（mysql dialect）+ 仅单语句 + 仅 SELECT；
+3. 表白名单（词表 entities 派生）+ 列白名单（按表别名解析）；
+4. JOIN ≤ 3 且必须带 ON；
+5. 强制 LIMIT 且为整数常量且 ≤ 20。
+
+**自纠**：非注入类校验失败 → 携带错误信息重新生成一次；再失败即降级（rows=None → 图上路由转检索）。
+
+**执行**：复用 QueryExecutor，2s 超时；任何异常都降级不抛给用户。通道整体受 `FREE_SQL_ENABLED` 开关控制（默认关闭，未启用直接降级检索）。
+
+### 5.9 查询日志与模板晋升（query/sqllog.py）
+
+- `query_log` 全量落库：session/question/intent/path(template|free_sql)/SQL/validation_ok/execution_ok/result_count/latency_ms。
+- `sql_shape()` 字面量归一化（'xx'/123 → ?），同形态自由 SQL 计数。
+- `maybe_promote`：同形态 ≥ 阈值次数（默认 10）且校验+执行通过率 ≥ 90% → 写入 `template_candidates` 打标，供离线决定升格参数化模板（不在线自动生效）。
+- `recent_free_sql_shots`：为生成器提供动态 few-shot 的取数口。
+
+### 5.10 本地嵌入（kb/embedding.py）
+
+- `LocalEmbeddingModel`：onnxruntime（CPUExecutionProvider）跑 Xenova bge-small-zh-v1.5 fp32 导出；tokenizers 库做 truncation(512)/padding；**CLS 池化 + L2 归一化**输出 512 维；兼容动态/静态 batch。
+- 模型文件（model.onnx + tokenizer.json）gitignored，`scripts/download-embedding-model.sh` 下载（hf-mirror 优先、huggingface.co 回退、sha256 校验、已验证跳过）；缺失时抛 `EmbeddingModelNotFound` 并附修复提示。
+- `EmbeddingClient`：按内容 sha256 缓存向量（同步与查询共用），避免重复推理。
+
+### 5.11 语料切块（kb/chunking.py）
+
+| 类型 | 切块策略 |
+|---|---|
+| faq | 只对**问题**文本嵌入，答案放元数据（检索命中直接带答案） |
+| rule（须知） | 整条一段，文本前缀《标题》 |
+| doc（政策文档） | 按 `## ` 行切章节，块文本前缀「《标题》· 章节」；长文本 600 字硬切、相邻重叠 50 字 |
+
+块 id 稳定（faq:N / rule:N / doc:N:sectionIdx），同步 upsert 幂等；删除按 metadata.key 传播。
+
+### 5.12 同步服务（kb/sync.py）
+
+- **行级水位**：水位只存内容源返回的 `updated_at`（服务端时间），本机时钟不参与比较；since 包含式（>=）重复下发靠稳定 key 幂等覆盖。
+- 水位**仅在本轮全部写入成功后**推进到 max(updated_at)；中断重跑不丢不重；空批次不推进（避免跳过并发写入），代价是空库反复全量拉取。
+- `deleted_keys` 删除传播。
+- 连续失败超 15 分钟告警日志；成功即重置。
+
+### 5.13 存储与检索（kb/store.py）
+
+- Chroma PersistentClient + `kb_index` 集合（cosine 空间），自定义嵌入函数实现 chroma 1.x 协议（name=get_config/build_from_config，name="guoxia-bge-v1"——嵌入实现变更后需清库重建）。
+- `retrieve(query, k=4)`：相似度 = 1 - distance，低于 `KB_MIN_SIMILARITY`（默认 0.5）的丢弃——低于阈值不硬答。
+- 来源标注：doc → 《标题》· 章节；rule → 《标题》；faq → 参考常见问题。
+
+### 5.14 同步触发（kb/triggers.py + routes/kb.py）
+
+启动时 `asyncio.create_task` 后台同步（不阻塞启动）+ APScheduler 每 5 分钟 + webhook `POST /api/internal/kb/sync`（X-Internal-Token 校验，配置为空时不校验）。所有入口经 `_run_safely` 吞异常，单次失败不影响服务。
+
+### 5.15 会话与语义缓存（agent/memory.py）
+
+- `session_meta`：thread_id → 轮数/活跃时间；`touch` 返回累计轮数，≥ `SESSION_MAX_ROUNDS`（30）时回答尾部追加开新话题提示。
+- `semantic_cache`：question_norm（去空白小写）→ answer/sources/hits。写入条件：答案非空且**非指代提问**；命中条件：开关开启 + 非指代。命中后直返 SSE（cache: true），不再走图。
+- 指代检测 `is_anaphoric`：启发式标记（那/呢/它/这/换/再/刚/也/前面/刚才/上一…）。
+- 7 天无活动清理由 main 的 APScheduler 日任务驱动（cleanup 删 session_meta；checkpointer 数据另行管理）。
+
+### 5.16 超窗压缩（agent/memory.py MemoryManager）
+
+`MemoryManager.compact` 实现「摘要 + 最近窗口」压缩：超过 token 预算（默认 2000）且轮数超窗口（默认 10 轮）时，最早消息经 LLM 压缩为只留事实的摘要；摘要后仍超预算则只留摘要+最近一轮并截断。**注意：该能力已实现并通过单测，但当前未接入任何图节点**（见图 8 遗留项）；现状多轮上下文 = checkpointer 持久化的结构化状态（intent + last_params），各节点只看最近一条用户消息。工具结果（query_result/retrieved_docs）只存 state、不进 messages 通道，天然不进下轮模型上下文。
+
+### 5.17 护栏（agent/guardrails.py）
+
+- **guard_input 节点**（先于一切模型调用）：①日预算剩余不足本轮消耗 → refuse(budget)；②近 20 条历史 + 本轮估算 token 超单轮上限（默认 4000）→ refuse(turn_too_long)。token 估算：每 2 字符 ≈ 1 token。
+- **预算记账**：`spend(message, answer)` 在回答完成后计入 SQLite 按日累计；`daily_cap=0` 表示不限。
+- **手机号双向脱敏**：进模型前（chat 路由 mask）+ 出答案后（answer_node mask），支持 13800138000 与 138-0013-8000 两种格式。
+- **固定拒答文案**（产品口径，含客服电话 0755-36527999）：闲聊/无答案/预算/超长四类。
+
+### 5.18 API 路由（routes/）
+
+| 接口 | 说明 |
+|---|---|
+| `POST /api/ai/chat` | SSE 流；meta（session_id/model）→ 缓存命中直返 或 status→token 分块（每 4 字）→ done（sources）；异常 → error 事件；`X-Accel-Buffering: no` 适配 nginx |
+| `GET /api/ai/chat/{session_id}/history` | 从 checkpointer 读消息 + session_meta 轮数；两者皆空返回 404 |
+| `DELETE /api/ai/chat/{session_id}` | 删 session_meta + checkpointer thread，204 |
+| `POST /api/internal/kb/sync` | 知识库同步 webhook（token 校验） |
+| `GET /health` | 存活探针 |
+
+### 5.19 应用装配（main.py）
+
+- `_build_bundle`：组装 GraphBundle（router/extractor/memory/tracker/logger/session_store），按配置挂 executor（MYSQL_READONLY_DSN）、free_sql（FREE_SQL_ENABLED）、store（CENTER_BASE_URL）。
+- lifespan：建 data 目录 → KB 触发器（后台同步 + 周期）→ checkpointer → 24h 会话清理任务 → 优雅关闭。
+- 所有业务对象经 `configurable.bundle` 注入图节点，测试可整体替换为 fake。
+
+### 5.20 评测体系（evals/）
+
+- **金标集** golden_set.yaml 100 条：房源筛选 40 / 楼栋 15 / FAQ 30 / 预约 10 / 越界 5，含多轮组（group 字段）。
+- **断言规则**（确定性，无 LLM 裁判）：found+contains（`为您找到 N 条结果` + 关键词包含）、refuse（固定文案精确匹配）、refuse_or_answer。
+- **两种模式**：`--mock`（MockRouter/MockExtractor/MockExecutor 内存 fixture，验证管线可重复性）；真实模式（`--seed-dsn` 播种「评测楼栋·/评测房源·」fixture + 真实 LLM + 真实只读库）。
+- **缓存回归** `--cache-regression N`：重放前 N 条单轮用例两次，断言二次命中缓存且答案一致（用全新临时存储避免主跑污染）。
+- `--min-pass-rate`（默认 0.9）不达标非零退出；当前状态：真实模式 100/100（DeepSeek），缓存回归 20/20。
+
+## 6. 图结构与状态
+
+```mermaid
+flowchart LR
+    START --> guard_input
+    guard_input -- refuse_reason --> refuse
+    guard_input -- 通过 --> route
+    route -- chitchat --> refuse
+    route -- 房/楼 --> extract_params --> template_query
+    route -- faq/预约/兜底 --> retrieve
+    template_query -- 有行 --> answer
+    template_query -- 无行 --> free_sql_query
+    free_sql_query -- 有行 --> answer
+    free_sql_query -- 无行/未启用 --> retrieve
+    retrieve -- 有文档 --> answer
+    retrieve -- 无文档 --> refuse
+    answer --> END
+    refuse --> END
+
+    classDef llm fill:#fff3cd,stroke:#f0ad4e,stroke-width:2px;
+    class route,extract_params,free_sql_query llm;
+```
+
+> 图例：黄色 = 可能调用 LLM 的节点（route 为条件调用，extract_params 必调，free_sql_query 生成+自纠至多 2 次）；guard_input / template_query / retrieve（本地嵌入）/ answer / refuse 均无 LLM 调用。
+
+ChatState 字段（checkpointer 持久化）：
+
+| 字段 | 归并方式 | 说明 |
+|---|---|---|
+| messages | add_messages | 原始消息（模型可见的唯一通道） |
+| intent | 覆盖 | 本轮意图，跨轮保留供指代继承 |
+| params | 覆盖 | 结构化参数（继承+修改的产物） |
+| query_result | 覆盖 | 本轮查询行（不进消息通道） |
+| retrieved_docs | 覆盖 | 本轮检索片段（不进消息通道） |
+| guard_flags | dict 合并 | 各节点打标（refuse_reason/intent_fallback/free_sql_disabled/…） |
+| path_used / answer / sources | 覆盖 | 回答装配 |
+
+**降级链**：模板空结果 → 自由 SQL（开关/校验/自纠）→ 知识检索（阈值）→ 固定拒答转人工。
+
+## 7. 关键配置项
+
+| 环境变量 | 默认 | 说明 |
+|---|---|---|
+| LLM_PROVIDER | qwen | qwen / deepseek；deepseek 时全角色 deepseek-chat |
+| DASHSCOPE_API_KEY / DEEPSEEK_API_KEY | - | 凭证，不入库 |
+| QWEN_PRIMARY_MODEL / QWEN_ROUTER_MODEL | qwen-plus / qwen-turbo | 主模型 / 路由模型 |
+| MYSQL_READONLY_DSN | 空 | 只读库 DSN；未配置则结构化查询不可用（直接降级） |
+| CENTER_BASE_URL / CENTER_INTERNAL_TOKEN | 空 | 知识库内容源；未配置则 KB 同步与检索不可用 |
+| FREE_SQL_ENABLED | false | 自由 SQL 通道开关（默认关） |
+| ROUTER_CONFIDENCE_THRESHOLD | 0.6 | 意图置信度兜底阈值 |
+| KB_MIN_SIMILARITY | 0.5 | 检索相似度阈值 |
+| KB_SYNC_INTERVAL_MINUTES | 5 | 同步周期 |
+| DAILY_COST_CAP | 0（不限） | 日 token 预算（只计消息+答案估算 token） |
+| SINGLE_TURN_TOKEN_CAP | 4000 | 单轮上下文上限 |
+| HISTORY_TOKEN_BUDGET / RECENT_ROUNDS | 2000 / 10 | 摘要压缩预算与窗口 |
+| SESSION_MAX_ROUNDS / SESSION_TTL_DAYS | 30 / 7 | 轮数上限提示 / 会话清理 |
+| SEMANTIC_CACHE_ENABLED | false | 语义缓存开关（默认关） |
+| SQL_PROMOTION_THRESHOLD_COUNT / _PASS_RATE | 10 / 0.9 | 模板晋升阈值 |
+| DATA_DIR | data | SQLite/Chroma/水位文件根目录 |
+| EMBEDDING_MODEL_DIR | models/bge-small-zh-v1.5 | 本地嵌入模型目录 |
+
+## 8. 已知边界与遗留项
+
+1. **模型降级未接线**：ChatModelRouter 已实现但未接入任何节点，主模型失败直接走 chat 路由 error 事件（与 spec 1.4 的差距，文档已注明）。
+2. **摘要压缩未接线**：MemoryManager.compact 已实现且有单测，但没有任何图节点调用；当前多轮上下文完全依赖 checkpointer 结构化状态（intent/params），路由与抽取只看最近一条消息。超长会话的内存上限依赖 SINGLE_TURN_TOKEN_CAP 近似兜底。
+3. **中心侧接口未实现**：guoxia_center 的 `/api/internal/ai/knowledge` 与 `kb.doc.*` 配置键由中心仓库另行建设（契约见 kb/source.py docstring）；在此之前 KB 同步无数据源。
+4. **模板晋升离线化**：`template_candidates` 只打标，升格为参数化模板是离线分析动作，不在线自动生效。
+5. **语义缓存无 TTL**：条目不过期，房源/FAQ 变更依赖知识库或运营侧干预；命中统计（hits）已记录。
+6. **自由 SQL 默认关闭**：FREE_SQL_ENABLED 默认 false，开启后面临的注入/越权风险由校验墙+只读账号+超时三重防线控制。
+7. **评测 fixture 依赖共享测试库**：真实评测需 `--seed-dsn` 播种「评测楼栋·」前缀数据，`--keep-fixtures` 可保留调试。
+8. **本机时钟偏移**：同步水位用服务端时间戳，但 30 轮提示/清理等本地时间敏感逻辑依赖服务器时钟准确。
