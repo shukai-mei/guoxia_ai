@@ -57,8 +57,8 @@ class LocalEmbeddingModel:
         if not texts:
             return []
         if self._dynamic_batch:
-            return [list(v) for v in self._embed_batch(texts)]
-        return [list(self._embed_batch([t])[0]) for t in texts]
+            return [v.tolist() for v in self._embed_batch(texts)]
+        return [self._embed_batch([t])[0].tolist() for t in texts]
 
     def _embed_batch(self, texts: list[str]) -> np.ndarray:
         encodings = self._tokenizer.encode_batch(texts)
