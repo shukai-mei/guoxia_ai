@@ -9,6 +9,9 @@ import json
 import logging
 import re
 
+from ..config import settings
+from ..trace.collector import NULL_TRACE, usage_of
+
 logger = logging.getLogger(__name__)
 
 RERANK_SYSTEM_PROMPT = (
@@ -44,7 +47,7 @@ class LLMReranker:
     def __init__(self, model):
         self._model = model
 
-    def rerank(self, query: str, candidates: list[str]) -> list[float]:
+    def rerank(self, query: str, candidates: list[str], trace=NULL_TRACE) -> list[float]:
         if not candidates:
             return []
         lines = "\n".join(f"{i + 1}. {text}" for i, text in enumerate(candidates))
@@ -55,10 +58,16 @@ class LLMReranker:
                 "content": f"问题：{query}\n候选资料：\n{lines}\n请输出分数数组。",
             },
         ]
+        model_name = getattr(self._model, "model_name", None) or settings.active_model
         try:
-            content = self._model.invoke(messages).content
-            if not isinstance(content, str):
-                content = "".join(str(part) for part in content)
+            with trace.llm("rerank", model_name, messages) as span:
+                response = self._model.invoke(messages)
+                content = response.content
+                if not isinstance(content, str):
+                    content = "".join(str(part) for part in content)
+                span["completion"] = content
+                span["usage"] = usage_of(response)
+            content = span["completion"]
         except Exception as exc:
             raise RerankUnavailable(f"重排调用失败: {exc}") from exc
         scores = _parse_scores(content, len(candidates))

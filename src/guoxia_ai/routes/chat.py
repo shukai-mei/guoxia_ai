@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 import uuid
@@ -10,6 +11,7 @@ from pydantic import BaseModel, Field
 from ..agent.guardrails import mask_phone
 from ..agent.memory import is_anaphoric, normalize_question
 from ..config import settings
+from ..trace.collector import NULL_TRACE, TraceCollector
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +37,18 @@ def _round_hint(answer: str, rounds: int, max_rounds: int) -> str:
     return answer
 
 
+async def _persist_trace(bundle, payload: dict | None) -> None:
+    """链路落库在响应之后执行；任何失败只告警，不影响问答。"""
+    if payload is None:
+        return
+    try:
+        store = getattr(bundle, "trace_store", None)
+        if store is not None:
+            await asyncio.to_thread(store.insert, payload)
+    except Exception:
+        logger.warning("链路落库失败", exc_info=True)
+
+
 async def _event_stream(req: ChatRequest, bundle, session_id: str) -> AsyncGenerator[str, None]:
     yield _sse("meta", {"session_id": session_id, "model": settings.active_model})
     message = mask_phone(req.message)  # 落盘与进模型前脱敏
@@ -56,10 +70,28 @@ async def _event_stream(req: ChatRequest, bundle, session_id: str) -> AsyncGener
     rounds = await store.touch(session_id) if store is not None else 0
     try:
         yield _sse("status", {"text": "正在思考..."})
+        collector = None
+        trace = NULL_TRACE
+        if settings.trace_enabled:
+            collector = TraceCollector(
+                trace_id=uuid.uuid4().hex, session_id=session_id, turn_index=rounds or 1
+            )
+            trace = collector
         result = await bundle.graph.ainvoke(
             {"messages": [("user", message)]},
-            config={"configurable": {"bundle": bundle, "thread_id": session_id}},
+            config={"configurable": {"bundle": bundle, "thread_id": session_id, "trace": trace}},
         )
+        if collector is not None:
+            await _persist_trace(
+                bundle,
+                collector.finish(
+                    path_used=result.get("path_used"),
+                    loop_rounds=result.get("loop_rounds"),
+                    tool_errors=result.get("tool_errors"),
+                    budget_relaxed=result.get("budget_relaxed"),
+                    guard_flags=result.get("guard_flags"),
+                ),
+            )
         answer = mask_phone(result.get("answer") or "")  # 输出二次脱敏
         answer = _round_hint(answer, rounds, settings.session_max_rounds)
         sources = result.get("sources") or []

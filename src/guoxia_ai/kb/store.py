@@ -62,7 +62,11 @@ class KnowledgeStore:
         )
 
     def retrieve(
-        self, query: str, k: int | None = None, type_filter: str | None = None
+        self,
+        query: str,
+        k: int | None = None,
+        type_filter: str | None = None,
+        trace=None,
     ) -> list[dict]:
         where = {"type": type_filter} if type_filter else None
         result = self._collection.query(
@@ -86,14 +90,17 @@ class KnowledgeStore:
                     "source": _source_label(metadata),
                 }
             )
-        items = self._rerank(query, items)
+        items = self._rerank(query, items, trace=trace)
         return items[: self.top_n]
 
-    def _rerank(self, query: str, items: list[dict]) -> list[dict]:
+    def _rerank(self, query: str, items: list[dict], trace=None) -> list[dict]:
         if self.reranker is None or len(items) <= 1:
             return items
         try:
-            scores = self.reranker.rerank(query, [item["text"] for item in items])
+            if trace is None:
+                scores = self.reranker.rerank(query, [item["text"] for item in items])
+            else:
+                scores = self.reranker.rerank(query, [item["text"] for item in items], trace=trace)
             for item, score in zip(items, scores):
                 item["rerank_score"] = score
             items.sort(key=lambda item: item["rerank_score"], reverse=True)

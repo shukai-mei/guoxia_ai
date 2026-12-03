@@ -96,16 +96,42 @@ class SessionStore:
 
     async def cleanup(self, max_age_days: int = 7, now: datetime | None = None) -> int:
         """清理超过 max_age_days 无活动的会话元数据，返回清理条数。"""
-        return await asyncio.to_thread(self._cleanup, max_age_days, now)
+        stale = await asyncio.to_thread(self._stale_ids, max_age_days, now)
+        if not stale:
+            return 0
+        await asyncio.to_thread(self._delete_many, stale)
+        return len(stale)
 
-    def _cleanup(self, max_age_days: int, now: datetime | None) -> int:
-        now = now or datetime.now()
-        cutoff = (now - timedelta(days=max_age_days)).strftime("%Y-%m-%d %H:%M:%S")
+    def stale_thread_ids(self, max_age_days: int = 7, now: datetime | None = None) -> list[str]:
+        """返回超过 max_age_days 无活动的会话 id（供链路联动清理使用）。"""
+        return self._stale_ids(max_age_days, now)
+
+    def thread_ids(self) -> list[str]:
         with sqlite3.connect(self.db_path) as conn:
-            cursor = conn.execute(
-                "DELETE FROM session_meta WHERE updated_at < ?", (cutoff,)
-            )
-        return cursor.rowcount
+            rows = conn.execute("SELECT thread_id FROM session_meta").fetchall()
+        return [row[0] for row in rows]
+
+    @staticmethod
+    def _cutoff(max_age_days: int, now: datetime | None) -> str:
+        now = now or datetime.now()
+        return (now - timedelta(days=max_age_days)).strftime("%Y-%m-%d %H:%M:%S")
+
+    def _stale_ids(self, max_age_days: int, now: datetime | None) -> list[str]:
+        with sqlite3.connect(self.db_path) as conn:
+            rows = conn.execute(
+                "SELECT thread_id FROM session_meta WHERE updated_at < ?",
+                (self._cutoff(max_age_days, now),),
+            ).fetchall()
+        return [row[0] for row in rows]
+
+    def _delete_many(self, thread_ids: list[str]) -> None:
+        with sqlite3.connect(self.db_path) as conn:
+            for start in range(0, len(thread_ids), 500):
+                batch = thread_ids[start : start + 500]
+                placeholders = ",".join("?" for _ in batch)
+                conn.execute(
+                    f"DELETE FROM session_meta WHERE thread_id IN ({placeholders})", batch
+                )
 
     async def cache_get(self, question_norm: str) -> dict | None:
         return await asyncio.to_thread(self._cache_get, question_norm)

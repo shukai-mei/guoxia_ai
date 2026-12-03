@@ -74,6 +74,49 @@ def test_settings_loads_without_env():
     assert 0.0 <= settings.synthesize_temperature <= 1.0
 
 
+def test_eval_defaults(tmp_path):
+    cfg = load_agent_yaml(_get({"AGENT_CONFIG_FILE": str(tmp_path / "none.yaml")}))
+    assert cfg["eval_generator_model"] == "qwen-plus"
+    assert cfg["eval_answer_model"] == "deepseek-chat"
+    assert cfg["eval_judge_model"] == "qwen-plus"
+    assert cfg["eval_judge_count"] == 2
+    assert cfg["eval_judge_threshold"] == 7
+    settings = load_settings({})
+    assert settings.eval_generator_model == "qwen-plus"
+    assert settings.eval_answer_model == "deepseek-chat"
+    assert settings.eval_judge_model == "qwen-plus"
+    assert settings.eval_judge_count == 2
+    assert settings.eval_judge_threshold == 7
+
+
+def test_eval_yaml_and_env_override(tmp_path):
+    path = tmp_path / "agent.yaml"
+    path.write_text(
+        "eval:\n  judge_count: 3\n  judge_threshold: 8\n  answer_model: qwen-plus\n",
+        encoding="utf-8",
+    )
+    cfg = load_agent_yaml(_get({"AGENT_CONFIG_FILE": str(path)}))
+    assert cfg["eval_judge_count"] == 3
+    assert cfg["eval_judge_threshold"] == 8
+    assert cfg["eval_answer_model"] == "qwen-plus"
+    assert cfg["eval_generator_model"] == _AGENT_CONFIG_DEFAULTS["eval_generator_model"]
+
+    settings = load_settings(
+        {"AGENT_CONFIG_FILE": str(path), "EVAL_JUDGE_COUNT": "4"}
+    )
+    assert settings.eval_judge_count == 4  # env 优先
+    assert settings.eval_judge_threshold == 8
+
+
+def test_eval_out_of_range_falls_back(tmp_path, caplog):
+    path = tmp_path / "agent.yaml"
+    path.write_text("eval:\n  judge_count: 99\n  judge_threshold: 42\n", encoding="utf-8")
+    cfg = load_agent_yaml(_get({"AGENT_CONFIG_FILE": str(path)}))
+    assert cfg["eval_judge_count"] == _AGENT_CONFIG_DEFAULTS["eval_judge_count"]
+    assert cfg["eval_judge_threshold"] == _AGENT_CONFIG_DEFAULTS["eval_judge_threshold"]
+    assert sum("越界" in r.message for r in caplog.records) == 2
+
+
 def test_no_warnings_for_valid_config(tmp_path, caplog):
     path = tmp_path / "agent.yaml"
     path.write_text("agent:\n  max_rounds: 3\n", encoding="utf-8")

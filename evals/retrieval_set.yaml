@@ -1,0 +1,102 @@
+# retrieval set：L1 检索评测集（人工精选）
+#
+# 字段说明：
+# - id:              用例唯一标识（l1-<类别>-<序号>）
+# - category:        faq / rule / doc（对应知识库三类语料）
+# - query:           查询语句
+# - expect_sources:  期望召回来源标识列表（候选 metadata.key 命中任一即视为召回，
+#                    不依赖文本完全相等）
+# - mock_candidates: mock 模式脚本化候选（按 score 降序取 top_k，确定性复现；
+#                    真实模式忽略此字段）
+#
+# 来源 key 生成规则（guoxia_center AiSourceKeys）：
+# - faq:   faq:<问题文本 sha1 前 12 位>
+# - rule:  rule:<须知文本 sha1 前 12 位>
+# - doc:   doc:<t_system_config config_key 去掉 kb.doc. 前缀>
+#
+# 首批内容说明：FAQ 与须知用例的 key 与生产种子数据（faq.items / viewing.rules）
+# 一致，可直接真机跑；doc 用例 key 为占位（待政策文档上线后替换），正式清单
+# 待与用户确认后落库。
+
+cases:
+  # ---------- FAQ 5 ----------
+  - id: l1-faq-001
+    category: faq
+    query: 怎么预约看房
+    expect_sources: [faq:8c45c33c9455]
+    mock_candidates:
+      - { key: faq:8c45c33c9455, type: faq, score: 0.91 }
+      - { key: faq:c84cdc42606b, type: faq, score: 0.52 }
+      - { key: faq:9b104fd856e6, type: faq, score: 0.40 }
+  - id: l1-faq-002
+    category: faq
+    query: 看房的房门密码在哪里看
+    expect_sources: [faq:c27d45a61223]
+    mock_candidates:
+      - { key: faq:c27d45a61223, type: faq, score: 0.93 }
+      - { key: faq:8c45c33c9455, type: faq, score: 0.55 }
+      - { key: faq:a2151004f5cb, type: faq, score: 0.38 }
+  - id: l1-faq-003
+    category: faq
+    query: 去看房要带什么证件
+    expect_sources: [faq:9b104fd856e6]
+    mock_candidates:
+      - { key: faq:9b104fd856e6, type: faq, score: 0.95 }
+      - { key: faq:8c45c33c9455, type: faq, score: 0.47 }
+      - { key: faq:c27d45a61223, type: faq, score: 0.33 }
+  - id: l1-faq-004
+    category: faq
+    query: 预约了看房能改时间吗
+    expect_sources: [faq:c84cdc42606b]
+    mock_candidates:
+      - { key: faq:c84cdc42606b, type: faq, score: 0.92 }
+      - { key: faq:8c45c33c9455, type: faq, score: 0.58 }
+      - { key: faq:a2151004f5cb, type: faq, score: 0.36 }
+  - id: l1-faq-005
+    category: faq
+    query: 看中了房子怎么签约
+    expect_sources: [faq:a2151004f5cb]
+    mock_candidates:
+      - { key: faq:a2151004f5cb, type: faq, score: 0.94 }
+      - { key: rule:5be529f3410c, type: rule, score: 0.51 }
+      - { key: faq:c84cdc42606b, type: faq, score: 0.41 }
+
+  # ---------- 看房须知 2 ----------
+  - id: l1-rule-001
+    category: rule
+    query: 看房期间有什么注意事项
+    expect_sources: [rule:8506bb739b07]
+    mock_candidates:
+      - { key: rule:8506bb739b07, type: rule, score: 0.96 }
+      - { key: rule:5be529f3410c, type: rule, score: 0.44 }
+  - id: l1-rule-002
+    category: rule
+    query: 有满意的房源想签约要找谁
+    expect_sources: [rule:5be529f3410c]
+    mock_candidates:
+      - { key: rule:5be529f3410c, type: rule, score: 0.90 }
+      - { key: rule:8506bb739b07, type: rule, score: 0.46 }
+      - { key: faq:a2151004f5cb, type: faq, score: 0.52 }
+
+  # ---------- 政策文档 3（doc key 为占位，待政策文档上线后替换） ----------
+  - id: l1-doc-001
+    category: doc
+    query: 押金什么时候退怎么退
+    expect_sources: [doc:viewing-policy]
+    mock_candidates:
+      - { key: doc:viewing-policy, type: doc, score: 0.93 }
+      - { key: faq:8c45c33c9455, type: faq, score: 0.39 }
+  - id: l1-doc-002
+    category: doc
+    query: 租赁合同一般签多久
+    expect_sources: [doc:lease-policy]
+    mock_candidates:
+      - { key: doc:lease-policy, type: doc, score: 0.95 }
+      - { key: doc:viewing-policy, type: doc, score: 0.45 }
+  - id: l1-doc-003
+    category: doc
+    query: 中途退租要承担什么责任
+    expect_sources: [doc:lease-policy]
+    mock_candidates:
+      - { key: doc:lease-policy, type: doc, score: 0.88 }
+      - { key: doc:viewing-policy, type: doc, score: 0.42 }

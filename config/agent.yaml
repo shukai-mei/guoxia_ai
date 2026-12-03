@@ -1,7 +1,9 @@
 # 调优参数集中配置（上线值；修改后重启生效）
 # 优先级：环境变量 > 本文件 > 代码默认值。缺失/非法/越界自动回退默认值并告警。
 # 对应环境变量：AGENT_MAX_ROUNDS / RETRIEVAL_K / KB_MIN_SIMILARITY /
-#               RERANK_TOP_N / SYNTHESIZE_TEMPERATURE / PLANNER_TEMPERATURE
+#               RERANK_TOP_N / SYNTHESIZE_TEMPERATURE / PLANNER_TEMPERATURE /
+#               EVAL_GENERATOR_MODEL / EVAL_ANSWER_MODEL / EVAL_JUDGE_MODEL /
+#               EVAL_JUDGE_COUNT / EVAL_JUDGE_THRESHOLD
 
 agent:
   # planner 循环最大轮数（每轮 = 一次 planner LLM 调用；上线先定 3）
@@ -23,3 +25,13 @@ llm:
   synthesize_temperature: 0.3
   # planner（循环决策）角色温度
   planner_temperature: 0.2
+
+eval:
+  # L2 语义评测：生成器与裁判用 qwen，答题主模型用 deepseek（与线上主模型一致）
+  generator_model: qwen-plus
+  answer_model: deepseek-chat
+  judge_model: qwen-plus
+  # 裁判数量（多视角并行，全部达标才通过）
+  judge_count: 2
+  # 单裁判通过阈值（0~10 分制）
+  judge_threshold: 7

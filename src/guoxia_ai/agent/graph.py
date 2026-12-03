@@ -28,7 +28,7 @@ from .intent import IntentRouter, _last_user_text
 from .loop import agent_loop_node
 from .memory import MemoryManager, SessionStore
 from .params import ParamExtractor, merge_params
-from .state import ChatState, bundle_of
+from .state import ChatState, bundle_of, trace_of
 from .synthesize import synthesize_node
 
 logger = logging.getLogger(__name__)
@@ -51,6 +51,7 @@ class GraphBundle:
         memory: MemoryManager | None = None,
         logger: QueryLogger | None = None,
         session_store: SessionStore | None = None,
+        trace_store: object | None = None,
         single_turn_token_cap: int = 4000,
         max_rounds: int | None = None,
         graph: object | None = None,
@@ -66,6 +67,7 @@ class GraphBundle:
         self.memory = memory
         self.logger = logger
         self.session_store = session_store
+        self.trace_store = trace_store
         self.single_turn_token_cap = single_turn_token_cap
         self.max_rounds = max_rounds
         self.graph = graph
@@ -73,76 +75,87 @@ class GraphBundle:
 
 async def guard_input_node(state: ChatState, config: RunnableConfig | None = None) -> dict:
     """预算与单轮 token 上限检查（先于任何模型调用）；输入脱敏由路由层在落盘前完成。"""
-    bundle = bundle_of(config)
-    message = _last_user_text(state)
-    flags: dict = {}
-    if bundle is not None and bundle.tracker is not None:
-        allowed, _ = await bundle.tracker.check(message)
-        if not allowed:
-            flags["refuse_reason"] = "budget"
-    if bundle is not None and not flags:
-        recent = state.get("messages", [])[-20:]
-        history_tokens = sum(
-            estimate_tokens(str(getattr(m, "content", ""))) for m in recent
-        )
-        if history_tokens + estimate_tokens(message) > bundle.single_turn_token_cap:
-            flags["refuse_reason"] = "turn_too_long"
-    return {"guard_flags": flags}
+    trace = trace_of(config)
+    with trace.node("guard_input"):
+        bundle = bundle_of(config)
+        message = _last_user_text(state)
+        flags: dict = {}
+        if bundle is not None and bundle.tracker is not None:
+            allowed, _ = await bundle.tracker.check(message)
+            if not allowed:
+                flags["refuse_reason"] = "budget"
+        if bundle is not None and not flags:
+            recent = state.get("messages", [])[-20:]
+            history_tokens = sum(
+                estimate_tokens(str(getattr(m, "content", ""))) for m in recent
+            )
+            if history_tokens + estimate_tokens(message) > bundle.single_turn_token_cap:
+                flags["refuse_reason"] = "turn_too_long"
+        return {"guard_flags": flags}
 
 
 def route_node(state: ChatState, config: RunnableConfig | None = None) -> dict:
-    bundle = bundle_of(config)
-    router = bundle.router if bundle is not None and bundle.router else IntentRouter()
-    message = _last_user_text(state)
-    previous = state.get("intent")
-    # 优先级：词表硬分类 > 多轮指代继承 > 模型路由。
-    # 词表必须先于继承：如"那两室的呢"含户型词，即使上一轮是楼栋查询也须落房源查询。
-    result = router.glossary_intent(message)
-    if result is None:
-        if previous in ("property_query", "building_query") and any(
-            marker in message for marker in _ANAPHORA_MARKERS
-        ):
-            # 多轮追问沿袭上一轮结构化查询意图（路由只看本轮消息，指代词无法独立分类）
-            result = {"intent": previous, "confidence": 1.0, "fallback": False, "anaphora": True}
-        else:
-            result = router.route(message)
-    logger.info(
-        "intent=%s confidence=%.2f fallback=%s",
-        result["intent"], result["confidence"], result["fallback"],
-    )
-    return {"intent": result["intent"], "guard_flags": {"intent_fallback": result["fallback"]}}
+    trace = trace_of(config)
+    with trace.node("route"):
+        bundle = bundle_of(config)
+        router = bundle.router if bundle is not None and bundle.router else IntentRouter()
+        message = _last_user_text(state)
+        previous = state.get("intent")
+        # 优先级：词表硬分类 > 多轮指代继承 > 模型路由。
+        # 词表必须先于继承：如"那两室的呢"含户型词，即使上一轮是楼栋查询也须落房源查询。
+        result = router.glossary_intent(message)
+        if result is None:
+            if previous in ("property_query", "building_query") and any(
+                marker in message for marker in _ANAPHORA_MARKERS
+            ):
+                # 多轮追问沿袭上一轮结构化查询意图（路由只看本轮消息，指代词无法独立分类）
+                result = {"intent": previous, "confidence": 1.0, "fallback": False, "anaphora": True}
+            elif isinstance(router, IntentRouter):
+                result = router.route(message, trace=trace)
+            else:
+                result = router.route(message)
+        logger.info(
+            "intent=%s confidence=%.2f fallback=%s",
+            result["intent"], result["confidence"], result["fallback"],
+        )
+        return {"intent": result["intent"], "guard_flags": {"intent_fallback": result["fallback"]}}
 
 
 def extract_params_node(state: ChatState, config: RunnableConfig | None = None) -> dict:
-    bundle = bundle_of(config)
-    extractor = (
-        bundle.extractor if bundle is not None and bundle.extractor else ParamExtractor()
-    )
-    message = _last_user_text(state)
-    last = state.get("params") or {}
-    merged = merge_params(last, extractor.extract(message, last))
-    logger.info("params merged: %s", merged)
-    return {"params": merged}
+    trace = trace_of(config)
+    with trace.node("extract_params"):
+        bundle = bundle_of(config)
+        extractor = (
+            bundle.extractor if bundle is not None and bundle.extractor else ParamExtractor()
+        )
+        message = _last_user_text(state)
+        last = state.get("params") or {}
+        merged = merge_params(last, extractor.extract(message, last))
+        logger.info("params merged: %s", merged)
+        return {"params": merged}
 
 
 def refuse_node(state: ChatState, config: RunnableConfig | None = None) -> dict:
-    flags = state.get("guard_flags") or {}
-    reason = flags.get("refuse_reason")
-    intent = state.get("intent")
-    if reason == "budget":
-        copy = BUDGET_EXCEEDED_COPY
-    elif reason == "turn_too_long":
-        copy = TURN_TOO_LONG_COPY
-    elif intent == "chitchat":
-        copy = CHITCHAT_REFUSAL
-    elif intent == "property_query" and state.get("params"):
-        # 结构化查询无结果：带条件的拒答更贴近用户意图，方便调整条件重试
-        copy = PROPERTY_NO_MATCH_COPY
-    elif intent == "building_query" and state.get("params"):
-        copy = BUILDING_NO_MATCH_COPY
-    else:
-        copy = NO_ANSWER_REFUSAL
-    return {"answer": copy, "path_used": "refuse", "sources": [], "messages": [("ai", copy)]}
+    trace = trace_of(config)
+    with trace.node("refuse") as span:
+        flags = state.get("guard_flags") or {}
+        reason = flags.get("refuse_reason")
+        intent = state.get("intent")
+        if reason == "budget":
+            copy = BUDGET_EXCEEDED_COPY
+        elif reason == "turn_too_long":
+            copy = TURN_TOO_LONG_COPY
+        elif intent == "chitchat":
+            copy = CHITCHAT_REFUSAL
+        elif intent == "property_query" and state.get("params"):
+            # 结构化查询无结果：带条件的拒答更贴近用户意图，方便调整条件重试
+            copy = PROPERTY_NO_MATCH_COPY
+        elif intent == "building_query" and state.get("params"):
+            copy = BUILDING_NO_MATCH_COPY
+        else:
+            copy = NO_ANSWER_REFUSAL
+        span["refuse_reason"] = reason or intent
+        return {"answer": copy, "path_used": "refuse", "sources": [], "messages": [("ai", copy)]}
 
 
 def _after_guard(state: ChatState) -> str:

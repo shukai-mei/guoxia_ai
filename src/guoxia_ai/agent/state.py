@@ -3,6 +3,8 @@ from typing import Annotated, TypedDict
 from langchain_core.runnables import RunnableConfig
 from langgraph.graph.message import add_messages
 
+from ..trace.collector import NULL_TRACE, TraceCollector
+
 
 def _merge_guard_flags(existing: dict, incoming: dict) -> dict:
     return {**(existing or {}), **(incoming or {})}
@@ -28,3 +30,10 @@ def bundle_of(config: RunnableConfig | None):
     if not config:
         return None
     return config.get("configurable", {}).get("bundle")
+
+
+def trace_of(config: RunnableConfig | None) -> TraceCollector:
+    """configurable.trace 注入的采集器；未注入/未启用时返回 NULL_TRACE 替身。"""
+    if not config:
+        return NULL_TRACE
+    return config.get("configurable", {}).get("trace") or NULL_TRACE

@@ -13,6 +13,7 @@ from langchain_core.language_models.chat_models import BaseChatModel
 from ..config import settings
 from ..glossary.loader import get_glossary
 from ..llm.models import build_llm
+from ..trace.collector import NULL_TRACE, usage_of
 from .state import ChatState
 
 logger = logging.getLogger(__name__)
@@ -56,7 +57,7 @@ class IntentRouter:
             return {"intent": "building_query", "confidence": 1.0, "fallback": False, "location": True}
         return None
 
-    def route(self, message: str) -> dict:
+    def route(self, message: str, trace=NULL_TRACE) -> dict:
         # 词表命中为硬约束：FAQ 词与户型词机械定意图，不走模型，省一次调用且分类稳定
         hit = self.glossary_intent(message)
         if hit is not None:
@@ -65,21 +66,26 @@ class IntentRouter:
         hit = self.location_intent(message)
         if hit is not None:
             return hit
-        raw = self._ask(message)
+        raw = self._ask(message, trace=trace)
         parsed = self._parse(raw)
         if parsed is None or parsed.get("confidence", 0) < self.threshold:
             return {"intent": "faq_query", "confidence": parsed["confidence"] if parsed else 0.0,
                     "fallback": True}
         return {"intent": parsed["intent"], "confidence": parsed["confidence"], "fallback": False}
 
-    def _ask(self, message: str) -> str:
-        response = self.model.invoke(
-            [("system", SYSTEM_PROMPT), ("user", message)]
-        )
-        content = response.content
-        if isinstance(content, str):
-            return content
-        return "".join(str(part) for part in content)
+    def _ask(self, message: str, trace=NULL_TRACE) -> str:
+        model_name = getattr(self.model, "model_name", None) or settings.active_model
+        prompt = [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": message}]
+        with trace.llm("router", model_name, prompt) as span:
+            response = self.model.invoke(
+                [("system", SYSTEM_PROMPT), ("user", message)]
+            )
+            content = response.content
+            if not isinstance(content, str):
+                content = "".join(str(part) for part in content)
+            span["completion"] = content
+            span["usage"] = usage_of(response)
+        return span["completion"]
 
     @staticmethod
     def _parse(raw: str) -> dict | None:

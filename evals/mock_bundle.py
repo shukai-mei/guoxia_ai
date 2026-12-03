@@ -53,7 +53,7 @@ class MockRouter:
         # mock 模式按自身标记词路由，golden 期望与之一致；真实词表优先级由单元测试覆盖
         return None
 
-    def route(self, message: str) -> dict:
+    def route(self, message: str, trace=None) -> dict:
         if any(m in message for m in OUT_OF_SCOPE_MARKERS):
             intent = "chitchat"
         elif any(m in message for m in APPOINTMENT_MARKERS):
@@ -184,7 +184,7 @@ class MockExecutor:
 
 
 class MockStore:
-    def retrieve(self, query: str, k: int = 4) -> list[dict]:
+    def retrieve(self, query: str, k: int = 4, trace=None) -> list[dict]:
         return []
 
 

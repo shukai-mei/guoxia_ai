@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -25,7 +26,8 @@ from .query.channel import FreeSqlChannel
 from .query.executor import QueryExecutor
 from .query.sqllog import QueryLogger
 from .query.sqlgen import FreeSqlGenerator
-from .routes import chat, kb, sessions
+from .routes import chat, internal, kb, sessions
+from .trace.store import TraceStore
 
 logger = logging.getLogger(__name__)
 
@@ -60,6 +62,7 @@ async def _build_bundle(data_dir: Path) -> tuple[GraphBundle, object]:
         tracker=BudgetTracker(data_dir / "app.db", daily_cap=settings.daily_cost_cap),
         logger=QueryLogger(data_dir / "app.db"),
         session_store=SessionStore(data_dir / "app.db"),
+        trace_store=TraceStore(data_dir / "traces.db"),
         single_turn_token_cap=settings.single_turn_token_cap,
     )
     if settings.mysql_readonly_dsn:
@@ -83,20 +86,44 @@ async def _build_bundle(data_dir: Path) -> tuple[GraphBundle, object]:
     return bundle, saver_cm
 
 
-async def _cleanup_sessions(app: FastAPI) -> None:
+async def _cleanup_sessions(app: FastAPI) -> list[str]:
     bundle = app.state.bundle
     if bundle.session_store is None:
-        return
+        return []
     try:
-        removed = await bundle.session_store.cleanup(settings.session_ttl_days)
-        if removed:
-            logger.info("已清理 %d 个过期会话", removed)
+        stale = bundle.session_store.stale_thread_ids(settings.session_ttl_days)
+        if stale:
+            await bundle.session_store.cleanup(settings.session_ttl_days)
+            logger.info("已清理 %d 个过期会话", len(stale))
+        return stale
     except Exception:
         logger.warning("会话清理失败", exc_info=True)
+        return []
+
+
+async def _cleanup_traces(app: FastAPI, stale_sessions: list[str]) -> None:
+    bundle = app.state.bundle
+    trace_store = getattr(bundle, "trace_store", None)
+    if trace_store is None:
+        return
+    try:
+        if stale_sessions:
+            removed = await trace_store.delete_for_sessions(stale_sessions)
+            if removed:
+                logger.info("已联动清理 %d 条过期会话链路", removed)
+        live: set[str] = set()
+        if bundle.session_store is not None:
+            live = set(await asyncio.to_thread(bundle.session_store.thread_ids))
+        orphans = await trace_store.cleanup_orphans(settings.session_ttl_days, live)
+        if orphans:
+            logger.info("已兜底清理 %d 条孤儿链路", orphans)
+    except Exception:
+        logger.warning("链路清理失败", exc_info=True)
 
 
 async def _cleanup_job(app: FastAPI) -> None:
-    await _cleanup_sessions(app)
+    stale = await _cleanup_sessions(app)
+    await _cleanup_traces(app, stale)
 
 
 @asynccontextmanager
@@ -131,6 +158,7 @@ app = FastAPI(title="guoxia-ai", version="0.1.0", lifespan=lifespan)
 app.include_router(chat.router, prefix="/api/ai")
 app.include_router(sessions.router, prefix="/api/ai")
 app.include_router(kb.router, prefix="/api/internal/kb")
+app.include_router(internal.router, prefix="/api/internal")
 
 
 @app.get("/health")

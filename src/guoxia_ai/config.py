@@ -35,6 +35,11 @@ _AGENT_CONFIG_DEFAULTS = {
     "rerank_top_n": 3,
     "synthesize_temperature": 0.3,
     "planner_temperature": 0.2,
+    "eval_generator_model": "qwen-plus",
+    "eval_answer_model": "deepseek-chat",
+    "eval_judge_model": "qwen-plus",
+    "eval_judge_count": 2,
+    "eval_judge_threshold": 7,
 }
 
 # (yaml 路径, 目标键, 转换器, 取值区间)
@@ -45,6 +50,11 @@ _AGENT_CONFIG_MAP = (
     (("rerank", "top_n"), "rerank_top_n", _as_int, (1, 20)),
     (("llm", "synthesize_temperature"), "synthesize_temperature", _as_float, (0.0, 1.0)),
     (("llm", "planner_temperature"), "planner_temperature", _as_float, (0.0, 1.0)),
+    (("eval", "generator_model"), "eval_generator_model", str, None),
+    (("eval", "answer_model"), "eval_answer_model", str, None),
+    (("eval", "judge_model"), "eval_judge_model", str, None),
+    (("eval", "judge_count"), "eval_judge_count", _as_int, (1, 4)),
+    (("eval", "judge_threshold"), "eval_judge_threshold", _as_float, (0.0, 10.0)),
 )
 
 
@@ -116,6 +126,7 @@ class Settings:
     session_max_rounds: int
     session_ttl_days: int
     semantic_cache_enabled: bool
+    trace_enabled: bool
     sql_promotion_threshold_count: int
     sql_promotion_pass_rate: float
     data_dir: str
@@ -125,6 +136,11 @@ class Settings:
     rerank_top_n: int
     synthesize_temperature: float
     planner_temperature: float
+    eval_generator_model: str
+    eval_answer_model: str
+    eval_judge_model: str
+    eval_judge_count: int
+    eval_judge_threshold: float
 
     @property
     def active_model(self) -> str:
@@ -165,6 +181,7 @@ def load_settings(env=None) -> Settings:
         session_max_rounds=_as_int(get("SESSION_MAX_ROUNDS", "30")),
         session_ttl_days=_as_int(get("SESSION_TTL_DAYS", "7")),
         semantic_cache_enabled=_as_bool(get("SEMANTIC_CACHE_ENABLED", "false")),
+        trace_enabled=_as_bool(get("TRACE_ENABLED", "true")),
         sql_promotion_threshold_count=_as_int(get("SQL_PROMOTION_THRESHOLD_COUNT", "10")),
         sql_promotion_pass_rate=_as_float(get("SQL_PROMOTION_PASS_RATE", "0.9")),
         data_dir=get("DATA_DIR", "data"),
@@ -180,6 +197,17 @@ def load_settings(env=None) -> Settings:
         ),
         planner_temperature=_as_float(
             get("PLANNER_TEMPERATURE", yaml_cfg["planner_temperature"])
+        ),
+        eval_generator_model=get(
+            "EVAL_GENERATOR_MODEL", yaml_cfg["eval_generator_model"]
+        ),
+        eval_answer_model=get("EVAL_ANSWER_MODEL", yaml_cfg["eval_answer_model"]),
+        eval_judge_model=get("EVAL_JUDGE_MODEL", yaml_cfg["eval_judge_model"]),
+        eval_judge_count=_as_int(
+            get("EVAL_JUDGE_COUNT", yaml_cfg["eval_judge_count"])
+        ),
+        eval_judge_threshold=_as_float(
+            get("EVAL_JUDGE_THRESHOLD", yaml_cfg["eval_judge_threshold"])
         ),
     )
 

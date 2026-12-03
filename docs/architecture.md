@@ -1,6 +1,6 @@
 # guoxia-ai 详细设计文档
 
-> 版本：基于 feature 分支 add-agent-loop-answer（2026-12-01，OpenSpec change add-ai-chat-agent 已归档 + add-agent-loop-answer 实施中）
+> 版本：基于 feature 分支 add-agent-loop-answer（2026-12-03，OpenSpec change add-ai-chat-agent 已归档 + add-agent-loop-answer 已归档 + add-ai-eval-tuning 实施中）
 > 范围：本文档描述当前代码实现，非规划稿。
 
 ## 1. 概述
@@ -56,11 +56,15 @@ src/guoxia_ai/
 ├── glossary/
 │   ├── loader.py        # 词表加载 + mtime 热更新
 │   └── glossary.yaml    # entities/synonyms/query_rules/few_shots/sql_few_shots
+├── trace/
+│   ├── collector.py     # 显式链路采集器（node/llm/tool 上下文管理器 + NULL_TRACE）
+│   └── store.py         # TraceStore：traces.db 链路落库/查询 + 评测报告表
 ├── routes/
-│   ├── chat.py          # POST /api/ai/chat（SSE + 语义缓存命中短路）
+│   ├── chat.py          # POST /api/ai/chat（SSE + 语义缓存命中短路 + trace 落库）
 │   ├── sessions.py      # GET/DELETE /api/ai/chat/{session_id}
+│   ├── internal.py      # GET /api/internal/traces·sessions·evals（内部查询，token 鉴权）
 │   └── kb.py            # POST /api/internal/kb/sync（webhook）
-evals/                   # 评测体系（golden_set.yaml 100 条 + run_eval.py + mock_bundle.py）
+evals/                   # 三层评测（L1 检索/L2 语义/L3 金标集 + run_eval.py + mock_bundle.py）
 scripts/download-embedding-model.sh   # 嵌入模型下载（hf-mirror 优先 + sha256 校验）
 config/agent.yaml        # 可调优参数（轮数/召回/重排/温度），env > yaml > 默认
 docs/                    # local-dev.md / deploy/README.md / 本文档
@@ -327,21 +331,49 @@ flowchart LR
 | `GET /api/ai/chat/{session_id}/history` | 从 checkpointer 读消息 + session_meta 轮数；两者皆空返回 404 |
 | `DELETE /api/ai/chat/{session_id}` | 删 session_meta + checkpointer thread，204 |
 | `POST /api/internal/kb/sync` | 知识库同步 webhook（token 校验） |
+| `GET /api/internal/traces/{trace_id}` | 单轮链路全量 JSON（见 5.24） |
+| `GET /api/internal/sessions/{session_id}/traces` | 会话全部轮次链路摘要列表 |
+| `GET /api/internal/evals` / `GET /api/internal/evals/{report_id}` | 评测报告列表（近 20 条分层指标）/ 报告全量 JSON |
 | `GET /health` | 存活探针 |
 
 ### 5.23 应用装配（main.py）
 
-- `_build_bundle`：组装 GraphBundle（router/extractor/planner/synthesizer/memory/tracker/logger/session_store），按配置挂 executor（MYSQL_READONLY_DSN）、free_sql（FREE_SQL_ENABLED）、store（CENTER_BASE_URL，含 LLMReranker）。
+- `_build_bundle`：组装 GraphBundle（router/extractor/planner/synthesizer/memory/tracker/logger/session_store/trace_store），按配置挂 executor（MYSQL_READONLY_DSN）、free_sql（FREE_SQL_ENABLED）、store（CENTER_BASE_URL，含 LLMReranker）。
 - lifespan：建 data 目录 → KB 触发器（后台同步 + 周期）→ checkpointer → 24h 会话清理任务 → 优雅关闭。
 - 所有业务对象经 `configurable.bundle` 注入图节点，测试可整体替换为 fake。
 
-### 5.24 评测体系（evals/）
+### 5.24 链路采集（trace/）
 
-- **金标集** golden_set.yaml 100 条：房源筛选 40 / 楼栋 15 / FAQ 30 / 预约 10 / 越界 5，含多轮组（group 字段）。
-- **断言规则**（确定性，无 LLM 裁判）：found（非拒答且非空 + contains 期望词任一命中）、refuse（固定文案精确匹配）、refuse_or_answer（拒答可过；作答须携带来源）。LLM 合成时代答案无固定前缀格式，found 以期望词命中验证正确性；查询行证据统一标注来源「房源数据」。
-- **两种模式**：`--mock`（MockRouter/MockExtractor/MockPlanner/MockSynthesizer/MockExecutor/MockStore 内存组件，planner 按路由意图与工具反馈脚本化多轮、synthesizer 按证据确定性回显，验证管线可重复性且不触达真实 LLM）；真实模式（`--seed-dsn` 播种「评测楼栋·/评测房源·」fixture + 真实 LLM + 真实只读库，覆盖真实 planner/synthesizer/rerank）。
-- **缓存回归** `--cache-regression N`：重放前 N 条单轮用例两次，断言二次命中缓存且答案一致（用全新临时存储避免主跑污染）。
-- `--min-pass-rate`（默认 0.9）不达标非零退出。
+每轮对话生成一条 trace：**traceId = 一轮**，`session_id` + `turn_index` 关联多轮，实现「输入 → 路由/抽取 → 每轮 planner/工具调用 → 合成输出」完整链路回放。
+
+- **采集方式**：显式 `TraceCollector`（collector.py）提供 `node`/`llm`/`tool` 三类上下文管理器，在节点/LLM/工具调用点手工埋点，组装事件树（父 span 挂 children，含起止时间与耗时）。经图 `configurable.trace` 注入；未启用时各调用点拿到 `NULL_TRACE` 替身，代码路径不变、零采集开销。
+- **落库**：chat 路由在 `ainvoke` 返回后调用 `finish()` 取整轮 payload（path_used / loop_rounds / tool_errors / guard_flags / total_tokens / elapsed_ms / llm_calls / tool_calls / nodes 事件树），`INSERT OR REPLACE` 写入独立 `traces.db`（与 app.db 分离，可单独清理归档）；写库失败仅告警，不影响问答。
+- **开关**：`TRACE_ENABLED`（默认 true）。关闭后零采集零落库，是链路问题的即时降级手段（改动不回滚代码）。
+- **清理**：24h 会话清理任务同步调用 `TraceStore.cleanup_orphans`——会话已删除的链路按超龄（7 天）删除；`delete_for_sessions` 随会话删除联动清理其全部链路。
+
+### 5.25 内部查询 API（routes/internal.py）
+
+供 guoxia_center 代理与小二端消费的只读查询接口（trace 详情 / 会话链路列表 / 评测报告），与 kb webhook 同一鉴权模型：`X-Internal-Token` 头比对 `CENTER_INTERNAL_TOKEN`，配置了 token 时不一致一律 401（fail-closed）；未配置时为便于本地联调放行（生产必须配置）。链路/报告不存在返回 404，存储未初始化返回 503，不泄露内部细节。
+
+### 5.26 三层评测与调优闭环（evals/）
+
+离线回归脚本 `python -m evals.run_eval`（`--level l1|l2|l3|all`，默认 l3），mock / 真实双模式，报告统一 JSON：
+
+```json
+{
+  "report_id": "uuid", "created_at": "…", "mode": "mock|real",
+  "summary": {"total": 100, "passed": 98, "pass_rate": 0.98, …},
+  "results": [{"case_id": "…", "passed": true, "trace_id": "…", …}],
+  "levels": {"l1": {"passed": …, "total": …, "pass_rate": …}, "l2": …, "l3": …}
+}
+```
+
+- **L1 检索精度**（retrieval_set.yaml 10 条 + retrieval.py）：按 `metadata.key` ∈ expect_sources 判命中（不看文本），指标 recall@k / MRR / FAQ 命中率。mock = 按 yaml 内 scripted 候选按 score 降序（rerank 降级为相似度序）；真机 = 生产语料库 `KnowledgeStore.retrieve`（含 LLM 重排）。
+- **L2 语义评测**（golden_answers.yaml 8 条 + semantic.py）：反向生成法——qwen 从人工精选金标答案生成问题 → 双模式作答（裸调用 BareAnswerer：只喂语料库直接回答；完整链路 AgentAnswerer：经真实 chat HTTP 管线）→ qwen 多裁判（信息一致性/完整性/表述质量/简洁性 4 视角 × judge_count 次，10 分制，全部 ≥ judge_threshold=7 才通过，ThreadPoolExecutor 并行）。生成/裁判失败记 execution_failed，不计入通过率分母、不中断整体。mock 组件确定性：裸模式必过（语料含金标）、完整链路诚实失败（mock 管线答不了 FAQ），故 mock 全量退出码仍为 0（L2 不设门槛）。
+- **L3 金标集回归**（golden_set.yaml 100 条 + 断言规则）：房源筛选 40 / 楼栋 15 / FAQ 30 / 预约 10 / 越界 5；found（期望词命中）/ refuse（固定文案）/ refuse_or_answer 确定性断言，无 LLM 裁判。多轮组经同一 session 串跑，每轮 traceId 从 `list_session_traces` 回填进结果——失败用例凭 traceId 直查 5.24/5.25 的完整链路定位原因。
+- **门槛与退出码**：`--min-pass-rate`（默认 0.9），L1/L3 不达标退出码 1（CI 可挂）；L2 不设门槛（生成式指标波动大，仅供人工审阅）。
+- **报告持久化**：主路径写 `--report` 文件并归档 `<报告目录>/reports/report-<ts>.json`；**真实模式**额外写入 traces.db 的 reports 表（经 5.25 内部 API 供小二端查询），mock 不落库。
+- **调优闭环**：修改 config/agent.yaml 或环境变量（检索 k / 相似度阈值 / 重排 top_n / 温度 / 轮数）→ mock 全量验证管线 + 真机抽样（`--sample 10 --seed 42`，含失败用例）→ 对比 reports 表分层指标 → 达标后归档 change。mock 保证离线可复现，真机抽样控制 token 成本。
 
 ## 6. 图结构与状态
 
@@ -405,7 +437,10 @@ ChatState 字段（checkpointer 持久化）：
 | SESSION_MAX_ROUNDS / SESSION_TTL_DAYS | 30 / 7 | 轮数上限提示 / 会话清理 |
 | SEMANTIC_CACHE_ENABLED | false | 语义缓存开关（默认关） |
 | SQL_PROMOTION_THRESHOLD_COUNT / _PASS_RATE | 10 / 0.9 | 模板晋升阈值 |
-| DATA_DIR | data | SQLite/Chroma/水位文件根目录 |
+| TRACE_ENABLED | true | 链路采集开关（默认开；关闭即整体降级，见 5.24） |
+| EVAL_GENERATOR_MODEL / EVAL_ANSWER_MODEL / EVAL_JUDGE_MODEL | qwen-plus / deepseek-chat / qwen-plus | L2 问题生成 / 答题 / 裁判模型（yaml 键 eval.*，env 优先） |
+| EVAL_JUDGE_COUNT / EVAL_JUDGE_THRESHOLD | 2 / 7 | L2 裁判次数与通过阈值（全部裁判 ≥ 阈值才通过） |
+| DATA_DIR | data | SQLite/Chroma/水位文件根目录（traces.db 亦在此） |
 | EMBEDDING_MODEL_DIR | models/bge-small-zh-v1.5 | 本地嵌入模型目录 |
 
 ## 8. 已知边界与遗留项
@@ -418,4 +453,7 @@ ChatState 字段（checkpointer 持久化）：
 6. **自由 SQL 默认关闭**：FREE_SQL_ENABLED 默认 false，开启后面临的注入/越权风险由校验墙+只读账号+超时三重防线控制。
 7. **评测 fixture 依赖共享测试库**：真实评测需 `--seed-dsn` 播种「评测楼栋·」前缀数据，`--keep-fixtures` 可保留调试。
 8. **本机时钟偏移**：同步水位用服务端时间戳，但 30 轮提示/清理等本地时间敏感逻辑依赖服务器时钟准确。
-9. **LLM 调用次数上升**：loop 架构下最坏路径 LLM 调用 4～7 次（旧图 3～4 次），成本由 DAILY_COST_CAP + 循环轮数上限 + 语义缓存共同控制；mock 模式不覆盖真实 rerank，重排效果以真实评测（5.3）为准。
+9. **LLM 调用次数上升**：loop 架构下最坏路径 LLM 调用 4～7 次（旧图 3～4 次），成本由 DAILY_COST_CAP + 循环轮数上限 + 语义缓存共同控制；mock 模式不覆盖真实 rerank，重排效果以真实评测（5.26）为准。
+10. **traces.db 只增不减**：链路按会话删除/超龄清理，但评测报告表不清理；`TRACE_ENABLED=false` 关闭采集即停增长。开启前确认 DATA_DIR 磁盘余量。
+11. **内部查询 API 依赖中心侧令牌**：`CENTER_INTERNAL_TOKEN` 未配置时 `/api/internal/*` 放行（便于本地联调），生产必须配置；traceId 经中心代理/小二端展示的前提是中心侧契约已实现。
+12. **L2 真机评测依赖外部凭证**：反向生成/裁判需 DASHSCOPE_API_KEY（qwen）、答题需 DEEPSEEK_API_KEY（deepseek），且 L1/L2 真机语料依赖生产知识库已同步；凭证缺失时用 `--mock` 验证管线。

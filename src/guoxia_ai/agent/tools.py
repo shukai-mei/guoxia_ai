@@ -12,6 +12,7 @@ from langchain_core.tools import tool
 
 from ..config import settings
 from ..query.templates import build_building_query, build_property_query, relaxable
+from ..trace.collector import NULL_TRACE
 from .intent import _last_user_text
 
 logger = logging.getLogger(__name__)
@@ -80,7 +81,8 @@ async def run_query_db(query: str, bundle, state: dict, config) -> dict:
     intent = state.get("intent")
     params = state.get("params") or {}
     if bundle.executor is None:
-        return {"ok": False, "text": "数据库查询不可用（只读数据源未配置），请改用知识库检索。", "rows": []}
+        return {"ok": False, "text": "数据库查询不可用（只读数据源未配置），请改用知识库检索。",
+                "rows": [], "sql": None}
     sql_query = (
         build_building_query(params)
         if intent == "building_query"
@@ -91,10 +93,13 @@ async def run_query_db(query: str, bundle, state: dict, config) -> dict:
     except Exception as exc:
         await _log_query(bundle, state, config, path="template", sql=sql_query.sql,
                          execution_ok=False, rows=[])
-        return {"ok": False, "text": f"查询执行失败：{exc}（可调整条件重试，或改用知识库检索）", "rows": []}
+        return {"ok": False, "text": f"查询执行失败：{exc}（可调整条件重试，或改用知识库检索）",
+                "rows": [], "sql": sql_query.sql}
     relaxed_hit = False
+    relaxed_sql = None
     if not rows and intent == "property_query" and relaxable(params):
         relaxed = build_property_query(params, relax_budget=True)
+        relaxed_sql = relaxed.sql
         rows = await bundle.executor.execute(relaxed.sql, relaxed.params)
         relaxed_hit = bool(rows)
     await _log_query(bundle, state, config, path="template", sql=sql_query.sql,
@@ -104,7 +109,8 @@ async def run_query_db(query: str, bundle, state: dict, config) -> dict:
         if relaxed_hit:
             # 放宽命中必须向合成角色说明语义，否则证据与用户预算矛盾会被判「证据不足」拒答
             text += f"\n{RELAX_NOTE}"
-        return {"ok": True, "text": text, "rows": rows, "relaxed": relaxed_hit}
+        return {"ok": True, "text": text, "rows": rows, "relaxed": relaxed_hit,
+                "sql": sql_query.sql, "relaxed_sql": relaxed_sql}
     if bundle.free_sql is not None:
         thread_id = (config or {}).get("configurable", {}).get("thread_id", "")
         outcome = await bundle.free_sql.run(
@@ -113,21 +119,47 @@ async def run_query_db(query: str, bundle, state: dict, config) -> dict:
             session_id=thread_id,
             intent=intent,
         )
+        free_sql_text = getattr(outcome, "sql", None)
         if outcome.rows is not None:
-            return {"ok": True, "text": rows_text(outcome.rows, intent), "rows": outcome.rows}
+            return {"ok": True, "text": rows_text(outcome.rows, intent), "rows": outcome.rows,
+                    "sql": free_sql_text}
         if outcome.injection:
-            return {"ok": False, "text": "查询被安全校验拒绝（请换一种问法，或改用知识库检索）", "rows": []}
-        return {"ok": False, "text": f"查询失败：{outcome.error or '无结果'}（可调整条件重试，或改用知识库检索）", "rows": []}
-    return {"ok": False, "text": NO_RESULT_DB_COPY, "rows": []}
+            return {"ok": False, "text": "查询被安全校验拒绝（请换一种问法，或改用知识库检索）",
+                    "rows": [], "sql": free_sql_text}
+        return {"ok": False, "text": f"查询失败：{outcome.error or '无结果'}（可调整条件重试，或改用知识库检索）",
+                "rows": [], "sql": free_sql_text}
+    return {"ok": False, "text": NO_RESULT_DB_COPY, "rows": [], "sql": sql_query.sql}
 
 
-def run_retrieve_kb(query: str, bundle, state: dict) -> dict:
+def run_retrieve_kb(query: str, bundle, state: dict, trace=NULL_TRACE) -> dict:
     if bundle.store is None:
         return {"ok": False, "text": "知识库不可用", "docs": []}
-    docs = bundle.store.retrieve(query or "", k=settings.retrieval_k)
+    if trace is NULL_TRACE:
+        docs = bundle.store.retrieve(query or "", k=settings.retrieval_k)
+    else:
+        docs = bundle.store.retrieve(query or "", k=settings.retrieval_k, trace=trace)
     if not docs:
         return {"ok": False, "text": NO_RESULT_KB_COPY, "docs": []}
     return {"ok": True, "text": docs_text(docs), "docs": docs}
+
+
+def doc_details(docs: list[dict], text_limit: int = 200) -> list[dict]:
+    """召回文档的链路明细：来源/score/rerank_score 与截断文本（控制 payload 体积）。"""
+    details = []
+    for doc in docs:
+        metadata = doc.get("metadata") or {}
+        text = doc.get("text") or ""
+        details.append(
+            {
+                "source": doc.get("source"),
+                "key": metadata.get("key"),
+                "type": metadata.get("type"),
+                "score": doc.get("score"),
+                "rerank_score": doc.get("rerank_score"),
+                "text": text[:text_limit] + ("…" if len(text) > text_limit else ""),
+            }
+        )
+    return details
 
 
 def merge_rows(existing: list, rows: list) -> list:

@@ -12,6 +12,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 
 from ..config import settings
 from ..llm.models import build_llm
+from ..trace.collector import NULL_TRACE, serialize_messages, usage_of
 from .guardrails import (
     BUILDING_NO_MATCH_COPY,
     NO_ANSWER_REFUSAL,
@@ -20,7 +21,7 @@ from .guardrails import (
     mask_phone,
 )
 from .intent import _last_user_text
-from .state import bundle_of
+from .state import bundle_of, trace_of
 from .tools import RELAX_NOTE, docs_text, rows_text
 
 logger = logging.getLogger(__name__)
@@ -64,65 +65,73 @@ RELAXED_RETRY_HINT = (
 )
 
 
-def _invoke_synthesizer(synthesizer, messages) -> str:
-    response = synthesizer.invoke(messages)
-    content = response.content
-    return content if isinstance(content, str) else "".join(str(p) for p in (content or []))
+def _invoke_synthesizer(synthesizer, messages, trace=NULL_TRACE) -> str:
+    model_name = getattr(synthesizer, "model_name", None) or settings.active_model
+    with trace.llm("synthesizer", model_name, serialize_messages(messages)) as span:
+        response = synthesizer.invoke(messages)
+        content = response.content
+        if not isinstance(content, str):
+            content = "".join(str(p) for p in (content or []))
+        span["completion"] = content
+        span["usage"] = usage_of(response)
+    return span["completion"]
 
 
 def synthesize_node(state: dict, config=None) -> dict:
-    bundle = bundle_of(config)
-    synthesizer = (
-        bundle.synthesizer if bundle is not None and bundle.synthesizer else build_synthesizer()
-    )
-    question = _last_user_text(state)
-    params = state.get("params") or {}
-    evidence = evidence_text(state)
-    human = (
-        f"用户问题：{question}\n"
-        f"查询条件：{json.dumps(params, ensure_ascii=False)}\n\n"
-        f"{evidence}"
-    )
-    if state.get("budget_relaxed"):
-        human += f"\n\n{RELAXED_EVIDENCE_HINT}"
-    messages = [
-        SystemMessage(content=SYNTHESIZE_SYSTEM_PROMPT.format(no_answer=NO_ANSWER_REFUSAL)),
-        HumanMessage(content=human),
-    ]
-    try:
-        answer = mask_phone(_invoke_synthesizer(synthesizer, messages).strip())
-        if answer == NO_ANSWER_REFUSAL and state.get("budget_relaxed"):
-            # 放宽证据仍被误判为证据不足：追加强制指令重试一次
-            messages.append(HumanMessage(content=RELAXED_RETRY_HINT))
-            answer = mask_phone(_invoke_synthesizer(synthesizer, messages).strip())
-    except Exception:
-        logger.exception("合成模型调用失败，返回降级文案")
-        answer = SERVICE_UNAVAILABLE_COPY
-    if answer == NO_ANSWER_REFUSAL and not state.get("query_result"):
-        # 结构化查询查无行（即使有知识库片段也不作答）：用更贴近条件的文案替代泛化拒答
-        intent = state.get("intent")
+    trace = trace_of(config)
+    with trace.node("synthesize"):
+        bundle = bundle_of(config)
+        synthesizer = (
+            bundle.synthesizer if bundle is not None and bundle.synthesizer else build_synthesizer()
+        )
+        question = _last_user_text(state)
         params = state.get("params") or {}
-        if intent == "property_query" and params:
-            answer = PROPERTY_NO_MATCH_COPY
-        elif intent == "building_query" and params:
-            answer = BUILDING_NO_MATCH_COPY
-    docs = state.get("retrieved_docs") or []
-    sources = []
-    seen = set()
-    if state.get("query_result"):
-        # 查询行同样是作答凭据，统一携带来源标注（无凭据不编造的契约）
-        sources.append({"label": "房源数据"})
-        seen.add("房源数据")
-    for doc in docs:
-        label = doc.get("source")
-        if label and label not in seen:
-            seen.add(label)
-            sources.append({"label": label})
-    if answer == SERVICE_UNAVAILABLE_COPY:
+        evidence = evidence_text(state)
+        human = (
+            f"用户问题：{question}\n"
+            f"查询条件：{json.dumps(params, ensure_ascii=False)}\n\n"
+            f"{evidence}"
+        )
+        if state.get("budget_relaxed"):
+            human += f"\n\n{RELAXED_EVIDENCE_HINT}"
+        messages = [
+            SystemMessage(content=SYNTHESIZE_SYSTEM_PROMPT.format(no_answer=NO_ANSWER_REFUSAL)),
+            HumanMessage(content=human),
+        ]
+        try:
+            answer = mask_phone(_invoke_synthesizer(synthesizer, messages, trace=trace).strip())
+            if answer == NO_ANSWER_REFUSAL and state.get("budget_relaxed"):
+                # 放宽证据仍被误判为证据不足：追加强制指令重试一次
+                messages.append(HumanMessage(content=RELAXED_RETRY_HINT))
+                answer = mask_phone(_invoke_synthesizer(synthesizer, messages, trace=trace).strip())
+        except Exception:
+            logger.exception("合成模型调用失败，返回降级文案")
+            answer = SERVICE_UNAVAILABLE_COPY
+        if answer == NO_ANSWER_REFUSAL and not state.get("query_result"):
+            # 结构化查询查无行（即使有知识库片段也不作答）：用更贴近条件的文案替代泛化拒答
+            intent = state.get("intent")
+            params = state.get("params") or {}
+            if intent == "property_query" and params:
+                answer = PROPERTY_NO_MATCH_COPY
+            elif intent == "building_query" and params:
+                answer = BUILDING_NO_MATCH_COPY
+        docs = state.get("retrieved_docs") or []
         sources = []
-    return {
-        "answer": answer,
-        "messages": [("ai", answer)],
-        "path_used": "synthesize",
-        "sources": sources,
-    }
+        seen = set()
+        if state.get("query_result"):
+            # 查询行同样是作答凭据，统一携带来源标注（无凭据不编造的契约）
+            sources.append({"label": "房源数据"})
+            seen.add("房源数据")
+        for doc in docs:
+            label = doc.get("source")
+            if label and label not in seen:
+                seen.add(label)
+                sources.append({"label": label})
+        if answer == SERVICE_UNAVAILABLE_COPY:
+            sources = []
+        return {
+            "answer": answer,
+            "messages": [("ai", answer)],
+            "path_used": "synthesize",
+            "sources": sources,
+        }
